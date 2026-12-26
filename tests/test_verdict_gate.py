@@ -8,8 +8,10 @@
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +74,91 @@ class DecisionFile(unittest.TestCase):
         decision = self.write(False, False)
         self.assertEqual(decision["layers"]["code"]["reason"], "code reason")
         self.assertEqual(decision["layers"]["readiness"]["reason"], "readiness reason")
+
+    def test_an_unreadable_block_is_carried_even_when_both_layers_pass(self):
+        """بلوك مااتقراش مش حكم، بس مش لا شيء: لازم يظهر في القرار اللي عدّى.
+
+        الملاحظة كانت بتتحط في سبب طبقة فاشلة بس، فلو الحكم عدّى على سجلات
+        تانية كان اللي كتب البلوك ومحاولته مااتقريتش ما ليهمش أثر في أي مكان
+        حد بيقراه.
+        """
+        res = result(True, True)
+        res["problems"] = [
+            "comment 8083420915: a verdict block opens and never closes"]
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "verdict-decision.json")
+        verdict_gate.write_decision(path, 524, "3630aa55f46c", res)
+        with open(path, encoding="utf-8") as handle:
+            decision = json.load(handle)
+        self.assertTrue(decision["passed"],
+                        "the test needs a decision that passed on other records")
+        self.assertEqual(
+            ["comment 8083420915: a verdict block opens and never closes"],
+            decision["unreadable"])
+
+    def test_no_unreadable_block_is_an_empty_list_not_a_missing_key(self):
+        """المفتاح موجود دايمًا: القارئ ما يفرقش بين «مفيش» و«مكتوبش»."""
+        decision = self.write(True, True)
+        self.assertEqual([], decision["unreadable"])
+
+
+class TheRunSummaryNamesWhatWasNotCounted(unittest.TestCase):
+    """الملاحظة بتتكتب في ملخص الرن، مش في سبب طبقة فاشلة بس.
+
+    الاختبار بيشغّل البرنامج اللي الخطوة بتشغّله، على قرار عدّى: ملف JSON فيه
+    `unreadable` وملف ملخص فاضي. اللي بيتأكد منه هو اللي حد بيقراه فعلًا - سطر
+    تحذير على الرن، وسطر في الملخص - مش وجود الكلمة في الملف.
+    """
+
+    def program(self):
+        path = os.path.join(ROOT, ".github", "workflows", "verdict-gate.yml")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        chunks = [chunk for chunk in text.split("<<'PY'")
+                  if 'decision.get("unreadable")' in chunk]
+        self.assertEqual(1, len(chunks),
+                         "no step of the gate runs a program that reads the "
+                         "unreadable list")
+        chunk = chunks[0].split("\n", 1)[1]
+        stop = chunk.find("\n          PY")
+        self.assertNotEqual(-1, stop, "the program has no terminator")
+        return textwrap.dedent(chunk[:stop]) + "\n"
+
+    def run_program(self, decision):
+        program = self.program()
+        folder = tempfile.mkdtemp()
+        with open(os.path.join(folder, "verdict-decision.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(decision, handle)
+        summary = os.path.join(folder, "summary.md")
+        open(summary, "w").close()
+        env = dict(os.environ, GITHUB_STEP_SUMMARY=summary)
+        done = subprocess.run([sys.executable, "-c", program], cwd=folder,
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+        with open(summary, encoding="utf-8") as handle:
+            return done.stdout, handle.read()
+
+    def test_a_passing_decision_still_announces_the_block(self):
+        out, summary = self.run_program({
+            "pull_request": 524, "head_sha": "a" * 40, "base_sha": "b" * 40,
+            "passed": True,
+            "unreadable": ["comment 8083420915: a verdict block opens and "
+                           "never closes"],
+            "layers": {}})
+        self.assertIn("::warning::", out,
+                      "the block is not announced on the run")
+        self.assertIn("8083420915", out)
+        self.assertIn("Verdict blocks that could not be read", summary,
+                      "the block never reaches the run summary")
+        self.assertIn("8083420915", summary)
+
+    def test_a_clean_decision_says_nothing(self):
+        out, summary = self.run_program({
+            "pull_request": 1, "head_sha": "a" * 40, "base_sha": "b" * 40,
+            "passed": True, "unreadable": [], "layers": {}})
+        self.assertEqual("", out.strip())
+        self.assertEqual("", summary)
 
 
 HEAD = "34c5d8807f5f05012d29bb523316c5e1b99f9f01"

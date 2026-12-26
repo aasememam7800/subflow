@@ -467,6 +467,13 @@ def write_decision(path, number, head_sha, result):
         "head_sha": head_sha,
         "base_sha": result.get("base_sha"),
         "passed": bool(result["passed"]),
+        # A block that could not be read is not a verdict, and it is not
+        # nothing either: somebody wrote it and it was not counted. It travels
+        # with the decision whatever the decision was, so a run that passed on
+        # other records still names the attempt. Before this the note existed
+        # only inside the reason of a layer that had already failed, which is
+        # exactly the case where nobody needs to be told.
+        "unreadable": list(result.get("problems") or []),
         "layers": {},
     }
     for layer in vr.LAYERS:
@@ -539,6 +546,8 @@ def main(argv=None):
             print("  %-18s %-8s %s" % (CHECK_NAMES[layer],
                                        "pass" if entry["passed"] else "fail",
                                        entry["reason"]))
+        for problem in result.get("problems") or []:
+            print("  unreadable verdict block, not counted: %s" % problem)
         print("  %s" % independence_line(result))
         if args.decision:
             write_decision(args.decision, number, head_sha, result)

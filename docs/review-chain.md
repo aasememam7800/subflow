@@ -265,6 +265,16 @@ satisfying the requirement without any verdict at all. The jobs run on every
 event whose check suite can land on a pull request's head, and a dispatch on a
 pull request's branch is one of those.
 
+**A block that opens and never closes is named whether or not the pull request
+passed.** The decision file carries an `unreadable` list, the deciding run emits
+one `::warning::` per block, and the run summary lists them under "Verdict
+blocks that could not be read". Until it did, the note existed only inside the
+reason of a layer that had already failed, so a pull request that passed on
+other records said nothing at all about the attempt: a malformed block posted on
+#524 sat inside a green run without a mention. Reporting it changes no decision.
+The layers still pass or fail on the records that bind, and a block nobody could
+read was never one of them.
+
 ### A rule that reads backwards
 
 **Any exception in the condition of a required job widens enforcement; it never
