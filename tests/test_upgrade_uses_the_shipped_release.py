@@ -64,7 +64,12 @@ class UpgradeUsesTheShippedRelease(unittest.TestCase):
         iss = os.path.join(ROOT, "installer_qt.iss")
         with open(iss, encoding="utf-8") as handle:
             body = handle.read()
-        section = body.split("[InstallDelete]", 1)[1].split("[", 1)[0]
+        # من أول السطر: تعليق بينادي على القسم مش هو القسم.
+        header = re.search(r"^\[InstallDelete\]", body, re.M)
+        self.assertIsNotNone(header, "no [InstallDelete] section")
+        rest = body[header.end():]
+        end = re.search(r"^\[", rest, re.M)
+        section = rest[:end.start()] if end else rest
         self.assertIn('Type: filesandordirs; Name: "{app}\\_internal"', section,
                       "the installer no longer clears _internal before copying, so a "
                       "package the previous build shipped outlives the upgrade")

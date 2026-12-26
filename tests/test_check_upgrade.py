@@ -61,7 +61,7 @@ class UpgradeCheckTest(unittest.TestCase):
         self.before = self.path("before.json")
         # الاختصار الجديد بيشاور على الـexe المثبّت: الهدف ده موجود، فالحالة
         # السليمة سليمة فعلًا والاختبارات اللي عايزة هدف ضايع بتغيّره.
-        self.new_exe = self.path("Sardoon-app", brand.PRODUCT_NAME + ".exe")
+        self.new_exe = self.path("installed-app", brand.PRODUCT_NAME + ".exe")
         self.write(self.new_exe, "exe")
         self.module = self.load(target=self.new_exe)
 
@@ -268,7 +268,7 @@ class UpgradeCheckTest(unittest.TestCase):
         الترقية فشلت تحطه كان بيعدّي - وهو نفس عيب الترقية اللي بنقيسه.
         """
         installed = self.path("Programs", "SubFlow4")
-        shipped = self.path("dist", "Sardoon")
+        shipped = self.path("dist", brand.PRODUCT_NAME)
         self.write(os.path.join(installed, "Sardoon.exe"), "new exe")
         self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
         self.write(os.path.join(shipped, "Sardoon.exe"), "new exe")

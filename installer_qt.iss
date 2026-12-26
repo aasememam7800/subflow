@@ -73,8 +73,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; nothing because the exe is deleted on the next line.
 Type: files; Name: "{app}\SubFlow4.exe"
 Type: files; Name: "{app}\Mihbar4.exe"
-; الاختصارات مش هنا: [InstallDelete] بيحاول وما بيقولش لو فشل، والاختصار
-; اللي بيفضل بيبقى بيشاور على exe اتشال. المسح بقى في [Code] بمحاولة واحدة
+; الاختصارات مش هنا: القسم ده بيحاول وما بيقولش لو فشل، والاختصار اللي
+; بيفضل بيبقى بيشاور على exe اتشال. المسح بقى في كود المثبّت بمحاولة واحدة
 ; بتقول بالاسم اتمسح إيه وفشل إيه.
 ; ومجلد البرنامج الداخلي بيتشال كله: البناء الجديد بيجي بمجموعته، وأي باكدج من
 ; النسخة القديمة ما بيتشالش بيفضل جنبه بـdist-info بتاعته - والتطبيق بيستورد من
@@ -103,8 +103,8 @@ Filename: "{app}\{#ProductName}.exe"; Description: "{cm:LaunchProgram,{#ProductN
   failed upgrade on 26 December: the previous build's installer launched the old
   exe as its last act, so a second copy started at the user while Setup was
   replacing its files; the old desktop shortcut outlived the exe it points at;
-  and the removal of that shortcut was left to [InstallDelete], which is best
-  effort and does not log a miss. Stopping the running copy first, removing the
+  and the removal of that shortcut was left to the installer's delete list,
+  which is best effort and does not log a miss. Stopping the running copy first, removing the
   previous build's shortcuts here where a failure is named, and not launching
   the app during an upgrade are the three halves of that. }
 
@@ -144,7 +144,7 @@ var
   Removed: String;
   i, j: Integer;
 begin
-  { [InstallDelete] is best effort: Inno does not abort on a delete it could not
+  { The installer's delete list is best effort: Inno does not abort on a delete it could not
     make and does not record one, so a shortcut that survived the upgrade looked
     exactly like one that was removed. This deletes each previous build's
     shortcut once, names the ones it removed in the log, and returns a sentence
