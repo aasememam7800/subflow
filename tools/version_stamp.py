@@ -581,7 +581,7 @@ def release_problems(release, version, names, hashes=None, latest_tag=None):
                 problems.append("%s on the release is in state %r, not 'uploaded': an "
                                 "installed copy refuses metadata in any other state"
                                 % (name, asset.get("state")))
-            want_url = ("https://github.com/aasememam7800/subflow/releases/download/"
+            want_url = ("https://github.com/aasememam7800/sardoon/releases/download/"
                         "%s/%s" % (want, name))
             if asset.get("browser_download_url") != want_url:
                 problems.append("%s on the release points at %r where the updater builds "

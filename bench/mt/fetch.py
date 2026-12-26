@@ -22,7 +22,7 @@ import zipfile
 # argos-net answers 403 to urllib's default agent (`Python-urllib/3.x`), so the
 # documented route failed at the first package on a clean machine. Identify
 # ourselves the way the app does, and say who is asking.
-USER_AGENT = "SubFlow-bench/1.0 (+https://github.com/aasememam7800/subflow)"
+USER_AGENT = "SubFlow-bench/1.0 (+https://github.com/aasememam7800/sardoon)"
 
 FLORES_URL = "https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz"
 FLORES_LANGS = ["arb_Arab", "eng_Latn", "jpn_Jpan", "kor_Hang"]

@@ -216,7 +216,7 @@ jobs:
             "tag_name": "v4.0.0",
             "assets": [
               {"name": "Sardoon_Setup_v4.0.0.exe", "state": "uploaded",
-               "browser_download_url": "https://github.com/aasememam7800/subflow/releases/download/v4.0.0/Sardoon_Setup_v4.0.0.exe",
+               "browser_download_url": "https://github.com/aasememam7800/sardoon/releases/download/v4.0.0/Sardoon_Setup_v4.0.0.exe",
                "size": 2000000, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
             ]
           }

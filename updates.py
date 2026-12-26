@@ -15,7 +15,7 @@ import re
 import urllib.error
 import urllib.request
 
-REPO = "aasememam7800/subflow"
+REPO = "aasememam7800/sardoon"
 RELEASES_URL = "https://api.github.com/repos/%s/releases?per_page=10" % REPO
 # اسم ملف المثبّت اللي التحديث بيدوّر عليه، وبيتفق مع README_BUILD.md
 ASSET_RE = re.compile(r"^SubFlow-(\d+(?:\.\d+)*)-setup\.exe$", re.I)

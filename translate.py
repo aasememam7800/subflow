@@ -342,7 +342,7 @@ def download(pair, target_path, progress=None, cancel=None):
         validator = ""
 
     def open_at(start, tag=""):
-        headers = {"User-Agent": "SubFlow"}
+        headers = {"User-Agent": brand.PRODUCT_NAME}
         if start:
             headers["Range"] = "bytes=%d-" % start
             if tag:
@@ -1432,7 +1432,7 @@ def _post_json(url, payload, headers, name, timeout=30):
     import urllib.request
     if not url.startswith("https://"):
         raise EngineError("%s: refusing a non-https address" % name)
-    request_headers = {"Content-Type": "application/json", "User-Agent": "SubFlow"}
+    request_headers = {"Content-Type": "application/json", "User-Agent": brand.PRODUCT_NAME}
     request_headers.update(headers or {})
     request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
                                      headers=request_headers, method="POST")

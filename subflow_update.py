@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-GH_REPO = "aasememam7800/subflow"
+GH_REPO = "aasememam7800/sardoon"
 FEED_URL = f"https://api.github.com/repos/{GH_REPO}/releases/latest"
 FEED_LIMIT = 1024 * 1024
 ASSET_LIMIT = 2 * 1024**3  # GitHub's per-asset limit

@@ -359,7 +359,7 @@ class TheReleaseConditions(unittest.TestCase):
     def asset(self, name):
         return {"name": name, "state": "uploaded", "size": 182104549,
                 "digest": "sha256:" + "ab" * 32,
-                "browser_download_url": ("https://github.com/aasememam7800/subflow/"
+                "browser_download_url": ("https://github.com/aasememam7800/sardoon/"
                                          "releases/download/v4.0.0/%s" % name)}
 
     def release(self, **overrides):
@@ -403,7 +403,7 @@ class TheReleaseConditions(unittest.TestCase):
         "state": "uploaded",
         "size": 182104549,
         "digest": "sha256:6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218",
-        "browser_download_url": ("https://github.com/aasememam7800/subflow/releases/"
+        "browser_download_url": ("https://github.com/aasememam7800/sardoon/releases/"
                                  "download/v4.0.0/SubFlow4_Setup_v4.0.0.exe"),
     }
 
@@ -512,7 +512,7 @@ class TheReleaseConditions(unittest.TestCase):
                         "assets": [{"name": name, "state": "uploaded", "size": 10,
                                     "digest": "sha256:" + digest,
                                     "browser_download_url": (
-                                        "https://github.com/aasememam7800/subflow/"
+                                        "https://github.com/aasememam7800/sardoon/"
                                         "releases/download/v4.0.0/" + name)}]}, handle)
         with open(latest, "w", encoding="utf-8") as handle:
             _json.dump({"tag_name": "v4.0.0"}, handle)

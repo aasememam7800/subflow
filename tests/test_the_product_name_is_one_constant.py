@@ -50,9 +50,11 @@ IDENTITY = re.compile(
     r'|_generated_version_resource\("Mihbar"'  # التست بيبني الستامب بنفس الاسم
     r'|name="Mihbar"'                           # اسم الـexe في الـspec
     "|subflow\\.spec\", '\"Mihbar\"'"          # الـexe اسمه في جدول التست
+    r"|Sardoon\.bat"        # اسم ملف مشغّل بيتسلّم: عنوان على الجهاز
+    r"|Sardoon\.vbs"        # واسم السكربت اللي الاختصار بينادي عليه
     r"|APP_DATA = "         # فولدر بيانات البرنامج: عنوان على الجهاز، واتنقل مرة واحدة
     r"|SubFlow"             # الـAppId وفولدر البيانات والمفاتيح
-    r"|aasememam7800/subflow"
+    r"|aasememam7800/sardoon"
     r"|\.subflow")
 
 

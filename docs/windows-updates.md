@@ -81,7 +81,7 @@ Sources: [GitHub latest-release API](https://docs.github.com/en/rest/releases/re
    branch or an older CI artifact. `Publish installer parts` targets a Git
    branch, not GitHub Releases, and is not part of this checklist. As checked
    December 17, 2026, it has pushed successfully before (see
-   [the successful push step](https://github.com/aasememam7800/subflow/actions/runs/49971009199/job/154028980900)),
+   [the successful push step](https://github.com/aasememam7800/sardoon/actions/runs/49971009199/job/154028980900)),
    but no `builds` ref or public release was visible at the check.
 3. On clean Windows, test install and in-place upgrade from known prior builds,
    including a frozen app with unsaved work, Setup started while a copy is open,

@@ -21,12 +21,12 @@ import traceback as _traceback
 def _startup_error(message):
     r"""يكتب سبب الوقوف في مكان المستخدم يلاقيه، ويعرضه لو إحنا جوّه الحزمة.
 
-    في نسخة الاختصار SubFlow.vbs هو اللي بيعرض الملف ده، فبنعرض الديالوج هنا
+    في نسخة الاختصار Sardoon.vbs هو اللي بيعرض الملف ده، فبنعرض الديالوج هنا
     بس لما sys.frozen (الحزمة اللي بتتشغّل من Mihbar.exe على طول) عشان ما يطلعش
-    ديالوجين. المكان واحد للاتنين: %LOCALAPPDATA%\SubFlow\logs\startup-error.txt
+    ديالوجين. المكان واحد للاتنين: %LOCALAPPDATA%\<product>\logs\startup-error.txt
     """
     folder = _os.path.join(_os.environ.get("LOCALAPPDATA") or _os.path.expanduser("~"),
-                           "SubFlow", "logs")
+                           brand.PRODUCT_NAME, "logs")
     try:
         if not _os.path.isdir(folder):
             _os.makedirs(folder)
@@ -8462,7 +8462,7 @@ def run_tool_mode(argv):
 
 def run_selftest():
     """فحص الحزمة نفسها: كل المكتبات والأدوات المدمجة بتتفتح؟ بيكتب النتيجة في
-    %LOCALAPPDATA%\\SubFlow\\logs\\selftest.txt (الـexe من غير كونسول) وبيرجّع 0 لو كله تمام."""
+    %LOCALAPPDATA%\\<product>\\logs\\selftest.txt (الـexe من غير كونسول) وبيرجّع 0 لو كله تمام."""
     problems = []
     lines = [brand.ui("{product} %s selftest") % APP_VERSION]
     for module in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime",

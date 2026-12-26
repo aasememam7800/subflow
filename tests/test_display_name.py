@@ -78,12 +78,12 @@ def _version_resource(name):
 # so anything the old build left that is only removed on uninstall outlives the exe it
 # points at: the shortcut stays and opens nothing.
 # The batch files print sentences and paths from the same line, and only the sentence is
-# the product's name. `echo "%DEST%\\SubFlow.vbs"` names a file that must keep its name, so a
+# the product's name. `echo "%DEST%\\Sardoon.vbs"` names a file that must keep its name, so a
 # check that greps for the word would either fail on it or have to allow it everywhere.
 _PATH_MARK = re.compile(r'^(?:[A-Za-z]:|[%$~.]|\\\\|//)')
 _EXTENSION = re.compile(r'\.[A-Za-z0-9]{1,5}$')
 PRINTED_FILES = ("setup.bat", "uninstall.bat", "run.bat", "fix-console-shortcut.bat",
-                 "check-release.bat", "check-tools.bat", "Mihbar4.bat")
+                 "check-release.bat", "check-tools.bat", "Sardoon.bat")
 
 
 def _is_path(token):
@@ -252,7 +252,7 @@ class PrintedNameTest(unittest.TestCase):
     def test_the_helper_keeps_a_sentence_and_drops_a_path(self):
         """حارس الحارس: لو المساعد شال الجملة كمان، الاختبار اللي فوق بيبقى أعمى."""
         sample = ('echo Close SubFlow and run setup.bat again.\r\n'
-                  'echo   "%DEST%\\SubFlow.vbs"\r\n'
+                  'echo   "%DEST%\\Sardoon.vbs"\r\n'
                   'REM SubFlow is mentioned here and is not printed\r\n')
         self.assertEqual(["Close SubFlow and run setup.bat again.", ""],
                          printed_text(sample))
@@ -282,7 +282,9 @@ class PrintedNameTest(unittest.TestCase):
 
     def test_the_compatibility_names_are_still_the_old_ones(self):
         """الحاجات اللي لازم تفضل قديمة، وهي سبب إن الفحص مش grep على الكلمة."""
-        self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read("setup.bat"))
+        # فولدر التسطيب بقى من brand: الاسم مش مكتوب في الباتش.
+        self.assertIn('set "DEST=%LOCALAPPDATA%\\%APPNAME%"', _read("setup.bat"))
+        self.assertIn("import brand; print(brand.PRODUCT_NAME)", _read("setup.bat"))
         self.assertIn('"*.subflow *.db *.sqlite"', _read("video_clean.py"))
         self.assertNotIn("LEGACY_ASSET_NAMES", _read("subflow_update.py"),
                          "the updater still accepts a second installer name")
