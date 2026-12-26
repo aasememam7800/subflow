@@ -2355,6 +2355,7 @@
     "tests/test_workflow_powershell_parses.py::TheParse.test_the_braced_form_parses": 0.282
   },
   "_unmeasured": [
+    "tests/test_the_wave_is_computed_off_the_ui_thread.py",
     "tests/test_the_merge_verdict_runs_on_main.py",
     "tests/test_the_carried_verdict_is_the_latest.py",
     "tests/test_the_space_check_stays_off_the_ui_thread.py",
