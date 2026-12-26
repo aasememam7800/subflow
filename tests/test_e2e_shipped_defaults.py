@@ -252,17 +252,29 @@ def test_ci_also_runs_the_configuration_a_user_actually_gets():
 
 
 def test_the_second_run_starts_from_the_shipped_defaults_and_forces_nothing():
-    """التشغيل التاني بيتقرا من الكود: مفيش build_settings ولا forced_settings فيه."""
-    source = _read(os.path.join(HERE, "e2e_smoke.py"))
-    end = source.index('report.add("10 shipped defaults run"')
-    start = source.rindex("if args.defaults_run:", 0, end)
-    block = source[start:end]
-    assert "vc.default_settings()" in block, (
-        "the second run does not start from the shipped defaults")
-    assert "build_settings(" not in block, (
-        "the second run is built from something other than the defaults")
-    assert "forced_settings(" not in block, (
-        "the second run forces settings, so it is not the configuration a user gets")
+    """التشغيل التاني بيوصل للمحرك بإعدادات `default_settings()` نفسها.
+
+    الاختبار ده كان بيقرا نص `e2e_smoke.py` ويدوّر على `forced_settings(`
+    جوه البلوك. القراءة دي بتعدّي على أي إعادة ترتيب، وبتقول حاجة عن الكود
+    مش عن اللي بيوصل للمحرك. اللي بيتقاس هنا هو اللي المحرك استلمه فعلًا:
+    إعدادات المرور التاني في `process_one`.
+    """
+    sys.path.insert(0, os.path.join(HERE, "tests"))
+    from test_e2e_user_settings import _run_main  # noqa: E402
+
+    calls = _run_main(["--defaults-run"])
+    shipped = {"quality": "small", "translate_engine": "auto", "device": "auto",
+               "demucs": False, "denoise": False, "clean_video": False}
+    passes = calls["process_one"]
+    assert len(passes) == 3, passes  # الكشف، المرور المفروض، مرور الافتراضيات
+    detection, forced_pass, defaults_pass = passes
+    assert detection.get("language") == "auto", detection
+    assert defaults_pass == shipped, defaults_pass
+    assert forced_pass != defaults_pass, (
+        "the first pass and the defaults pass are the same run")
+    for key in e2e_smoke.forced_settings():
+        assert key not in defaults_pass, (
+            "the second run forces %s, so it is not the configuration a user gets" % key)
 
 
 def test_the_engine_check_is_decided_by_the_auto_order_not_by_a_constant():
@@ -277,21 +289,18 @@ def test_the_engine_check_is_decided_by_the_auto_order_not_by_a_constant():
     module = types.SimpleNamespace(AUTO_ORDER=("hy-mt3", "index", "argos"),
                                    engine_ready=lambda name, *rest: name == "hy-mt3")
 
-    report = e2e_smoke.Report()
-    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
-                               "auto", "models", "en", "ar")
-    entry = next(item for item in report.checks if item["check"].startswith("7d "))
-    assert entry["ok"] is False, entry
-    assert "expected hy-mt3" in entry["detail"], entry
-    assert "argos" in entry["check"] or "first ready engine" in entry["check"], entry
+    name, ok, detail = e2e_smoke.engine_check_result(
+        module, {"engine_used": "argos"}, "auto", "models", "en", "ar")
+    assert name.startswith("7d "), name
+    assert ok is False, detail
+    assert "expected hy-mt3" in detail, detail
+    assert "argos" in name or "first ready engine" in name, name
 
-    report = e2e_smoke.Report()
-    e2e_smoke.add_engine_check(report, module, {"engine_used": "hy-mt3"},
-                               "auto", "models", "en", "ar")
-    assert report.checks[0]["ok"] is True, report.checks[0]
+    _name, ok, detail = e2e_smoke.engine_check_result(
+        module, {"engine_used": "hy-mt3"}, "auto", "models", "en", "ar")
+    assert ok is True, detail
 
     # إعداد محرك صريح: التشغيل بيتقاس على المحرك اللي اتقال له، مش على السلسلة.
-    report = e2e_smoke.Report()
-    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
-                               "argos", "models", "en", "ar")
-    assert report.checks[0]["ok"] is True, report.checks[0]
+    _name, ok, detail = e2e_smoke.engine_check_result(
+        module, {"engine_used": "argos"}, "argos", "models", "en", "ar")
+    assert ok is True, detail
