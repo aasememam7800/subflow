@@ -987,6 +987,25 @@ def markup_runs(text):
     return runs
 
 
+def markup_lines(text):
+    """نفس قراءة markup_runs، بس مقسومة سطور: الوسم المفتوح بيكمل على اللي بعده.
+
+    القراءة على الكارت كله، والكتابة على السطر: VTT وDOCX بيمشوا سطر سطر،
+    وASS بيكمّل الحالة على `\\N`. فوسم بيفتح في سطر ويقفل في اللي بعده كان
+    بيطلع نص في السطر التاني، أو ميل بيكمّل على السطر اللي بعده. القسمة هنا
+    بتخلي الوحدة واحدة: الكارت بيتقري مرة، وكل سطر بياخد المقاطع اللي بتخصه،
+    والحالة اللي كانت مفتوحة بتوصل معاه.
+    """
+    lines = [[]]
+    for segment, bold, italic, underline in markup_runs(text):
+        for index, part in enumerate(str(segment).split("\n")):
+            if index:
+                lines.append([])
+            if part:
+                lines[-1].append((part, bold, italic, underline))
+    return lines
+
+
 def plain_markup(text):
     """السطر من غير وسوم التأكيد: للصيغة اللي ما بتعرفش تشكّل. """
     return "".join(run[0] for run in markup_runs(text))
