@@ -173,6 +173,46 @@ jobs:
           "new_setup=$setup"
           Add-Content -Path $env:GITHUB_ENV -Value "NEW_SETUP=$setup"
 
+      # ---- start from a machine state this job controls ----
+      # The check below asks whether the upgrade removes the old exe. On
+      # 26 December the same commit failed that check once and passed it on a
+      # retry, because what the run started from was not the same both times:
+      # a copy left by an earlier attempt decides the answer, and a check whose
+      # verdict depends on the runner's history is blind by default. This step
+      # removes any installed copy and any shortcut first, so the only install
+      # on the machine when the base build goes on is the one this job made.
+      - name: Start from no installed copy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $roots = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Mihbar4')
+          )
+          foreach ($root in $roots) {
+            $uninstaller = Join-Path $root 'unins000.exe'
+            if (Test-Path $uninstaller) {
+              $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+              "uninstalled $root with exit code $($p.ExitCode)"
+            }
+          }
+          Start-Sleep -Seconds 2
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              Remove-Item -Recurse -Force $root
+              "removed a leftover directory: $root"
+            }
+          }
+          foreach ($lnk in @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow.lnk')
+          )) { if (Test-Path $lnk) { Remove-Item -Force $lnk; "removed a leftover shortcut: $lnk" } }
+          $left = @($roots | Where-Object { Test-Path $_ })
+          if ($left.Count -ne 0) { Write-Error "a copy is still installed before the base build: $left"; exit 1 }
+          "no installed copy is present; the data folder is left alone on purpose"
+
       # ---- install the old build, and leave something of the user's in place ----
       - name: Install the base build
         shell: pwsh
