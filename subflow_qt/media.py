@@ -10,6 +10,7 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import subtitles
 from subtitles import DEFAULT_OUTLINE, reading_speed
 
 from . import bidi, burn_text, theme
@@ -69,7 +70,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.setOptimizationFlag(QtWidgets.QGraphicsView.DontSavePainterState, True)
         self.video_item = None
         self.text = ""
-        self.style = {"font_size": 28, "color": "#FFFFFF", "position": "Bottom",
+        self.style = {"font_size": subtitles.DEFAULT_FONT_SIZE, "color": "#FFFFFF", "position": "Bottom",
                       "outline": DEFAULT_OUTLINE, "family": ""}
         self._picture = None
         self.player = None
@@ -1071,7 +1072,7 @@ class LineDetail(QtWidgets.QWidget):
             self.style_line.setText("")
             return
         family = self.style.get("family") or tr("lang_auto")
-        bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", 28))),
+        bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", subtitles.DEFAULT_FONT_SIZE))),
                 tr("outline_line") % bidi.percent(self.style.get("outline", DEFAULT_OUTLINE))]
         self.style_line.setText("  ·  ".join(str(bit) for bit in bits if str(bit).strip()))
 

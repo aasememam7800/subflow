@@ -11,6 +11,7 @@ import i18n
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import subtitles
 from subtitles import DEFAULT_OUTLINE
 
 from . import bidi, closelog
@@ -666,7 +667,7 @@ def _fill_styles(box, batch, current):
 
 
 def _settings_style(settings):
-    return {"font_size": settings.get("font_size", 28),
+    return {"font_size": settings.get("font_size", subtitles.DEFAULT_FONT_SIZE),
             "color": settings.get("font_color", "White"),
             "position": settings.get("position", "Bottom"),
             "outline": settings.get("outline", DEFAULT_OUTLINE),
