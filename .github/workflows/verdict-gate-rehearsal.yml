@@ -23,9 +23,10 @@ permissions:
   issues: read
 
 concurrency:
-  # Same shape as verdict-gate.yml: the pull request, and the event class, so a
-  # comment run and a gate run for one pull request never cancel each other.
-  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name == 'issue_comment' && 'comment' || 'gate' }}
+  # Same shape as verdict-gate.yml: the pull request, one group per pull
+  # request. The gate no longer sees comments, so there is no second event
+  # class to keep apart here.
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:

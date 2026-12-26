@@ -12,8 +12,13 @@ import json
 import sys
 
 
-def latest(check_runs, name):
-    """(conclusion, id, completed_at) لآخر محاولة خلصت للاسم ده."""
+def latest_run(check_runs, name):
+    """الصف اللي اتقال فيه آخر حكم فعلًا، بكل حقوله.
+
+    كل حقول الصف بترجع لأن اللي بيقرا محتاج يعرف مين المنتج اللي كتبه، مش
+    الحكم بس: على الكوميت الواحد ممكن يبقى فيه صفين بنفس الاسم من وركفلويْن،
+    والفرق بينهم في البيانات هو `check_suite.id`.
+    """
     # صف skipped مش حكم: البوابة القديمة بتسيب صفوف محجوزة على الـcommit اللي
     # على main (تشغيل تعليق، والجوبين بيتخطّوا)، فبقى على الـmerge commit صف
     # نجاح من الوركفلو الجديد وصف محجوز أحدث منه. «آخر صف» بياخد المحجوز،
@@ -22,10 +27,23 @@ def latest(check_runs, name):
                 if run.get("name") == name and run.get("completed_at")
                 and run.get("conclusion") not in ("skipped", None)]
     if not matching:
-        return "none", None, None
+        return None
     # completed_at بالترتيب الزمني؛ والـid بيكبر مع الوقت، فبيبقى الفاصل
     # لو محاولتين خلصوا في نفس الثانية.
-    newest = max(matching, key=lambda run: (str(run.get("completed_at")), run.get("id") or 0))
+    return max(matching, key=lambda run: (str(run.get("completed_at")), run.get("id") or 0))
+
+
+def suite_of(run):
+    """الـcheck suite اللي كتب الصف - يعني الـrun اللي شغّل الشيك."""
+    suite = (run or {}).get("check_suite") or {}
+    return suite.get("id")
+
+
+def latest(check_runs, name):
+    """(conclusion, id, completed_at) لآخر محاولة خلصت للاسم ده."""
+    newest = latest_run(check_runs, name)
+    if newest is None:
+        return "none", None, None
     return newest.get("conclusion") or "none", newest.get("id"), newest.get("completed_at")
 
 
@@ -39,11 +57,16 @@ def main(argv=None):
             payload = json.load(handle)
     else:
         payload = json.load(sys.stdin)
-    conclusion, identifier, completed = latest(payload.get("check_runs") or (), args.name)
-    if identifier is None:
+    newest = latest_run(payload.get("check_runs") or (), args.name)
+    if newest is None:
         print("none")
         return 0
-    print("%s %s %s" % (conclusion, identifier, completed))
+    conclusion, identifier, completed = latest(payload.get("check_runs") or (), args.name)
+    # السويت بيتطبع لما يبقى موجود، عشان اللي بيقرا اللوج يعرف مين كتب الحكم
+    # اللي اتنقل. من غير صفوف قديمة السطر بيفضل زي ما كان.
+    suite = suite_of(newest)
+    print("%s %s %s%s" % (conclusion, identifier, completed,
+                          " suite=%s" % suite if suite else ""))
     return 0
 
 
