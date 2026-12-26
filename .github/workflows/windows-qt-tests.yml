@@ -181,8 +181,15 @@ jobs:
       # never asserted on: a message that says "removed" over a key that is
       # still there is exactly the defect this step exists for.
       #
-      # It runs in a copy, under its own LOCALAPPDATA, so nothing here touches
-      # the runner's own profile beyond the HKCU key this program owns.
+      # What it touches, said exactly rather than reassuringly. It runs in a
+      # copy under its own LOCALAPPDATA, so no file of the runner's is read or
+      # written outside that copy - but the registry is the runner's own, and
+      # the uninstaller deletes more than the key this step asserts on: the
+      # product's entry under *\shell, the two legacy keys the script removes
+      # by name, a Mihbar shortcut on the desktop or in the start menu, and a
+      # start-menu folder called SubFlow. All of them belong to this product
+      # and none of them is expected on a clean runner; the step does not need
+      # to preserve them, and it would be dishonest to call it isolated.
       - name: The source uninstall removes the right-click entry
         shell: pwsh
         run: |
