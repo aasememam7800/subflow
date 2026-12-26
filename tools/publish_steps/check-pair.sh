@@ -40,7 +40,7 @@ if [ "$built_short" != "$version" ]; then
   exit 1
 fi
 echo "built_exe_version=$built"
-new_name="Mihbar4_Setup_v${version}.exe"
+new_name="Sardoon_Setup_v${version}.exe"
 old_name="SubFlow4_Setup_v${version}.exe"
 new="$artifact/$new_name"
 old="$artifact/$old_name"

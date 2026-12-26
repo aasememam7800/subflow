@@ -57,9 +57,12 @@ class TheReadBack(unittest.TestCase):
         # The exe the readback opens has to be the one the Qt spec builds. Typing the
         # name here instead is how this step kept reading dist\SubFlow4\SubFlow4.exe
         # after the exe became Mihbar4.exe: the check agreed with the stale path.
-        match = re.search(r'^\s+name="([^"]+)"', _read("subflow_qt.spec"), re.M)
+        # الـspec بياخد الاسم من brand، مش نص مكتوب بالإيد - فالقارئ بيحلّه
+        # بنفس الطريقة اللي PyInstaller بيحلّه بيها.
+        import brand
+        match = re.search(r'^\s+name=(?:"([^"]+)"|brand\.PRODUCT_NAME)', _read("subflow_qt.spec"), re.M)
         self.assertTrue(match, "subflow_qt.spec has no EXE name= line")
-        name = match.group(1)
+        name = match.group(1) or brand.PRODUCT_NAME
         self.assertIn(r"dist\%s\%s.exe" % (name, name), block)
         self.assertIn("VersionInfo", block)
 

@@ -106,7 +106,7 @@ def artifact_problems(version, names_present, same_bytes):
 
 def pair_names(version):
     """The two names a release carries for this version, newest first."""
-    return ["Mihbar4_Setup_v%s.exe" % version, "SubFlow4_Setup_v%s.exe" % version]
+    return ["Sardoon_Setup_v%s.exe" % version, "SubFlow4_Setup_v%s.exe" % version]
 
 
 # What "it is not there" actually says, per kind of target. A read can fail for a

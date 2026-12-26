@@ -44,7 +44,7 @@ Sources: [GitHub latest-release API](https://docs.github.com/en/rest/releases/re
    mirrored in `bootstrap.py` and used by the README check). `UI_VERSION` is a
    separate label today; it is not used for update comparison. Pick a stable
    `X.Y.Z`; make the GitHub tag `vX.Y.Z` and attach the x64 installer under both
-   names the build produces, `Mihbar4_Setup_vX.Y.Z.exe` and
+   names the build produces, `Sardoon_Setup_vX.Y.Z.exe` and
    `SubFlow4_Setup_vX.Y.Z.exe`, from one build's artifact. No parts or optional
    tools match the feed.
 
@@ -53,7 +53,7 @@ Sources: [GitHub latest-release API](https://docs.github.com/en/rest/releases/re
    `SubFlow4_Setup_vX.Y.Z.exe`, so a release published under the new name alone
    would leave every existing installation unable to find anything to install,
    with no error the person could act on. So the build produces both names from
-   one installer: `Mihbar4_Setup_vX.Y.Z.exe` and `SubFlow4_Setup_vX.Y.Z.exe`.
+   one installer: `Sardoon_Setup_vX.Y.Z.exe` and `SubFlow4_Setup_vX.Y.Z.exe`.
    That is the `Produce the pre-rename installer name as well` step in
    `build-windows.yml`: it copies the built installer, hashes both files, and
    fails the build if the sizes or the SHA-256 values differ. The uploaded

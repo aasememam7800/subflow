@@ -608,7 +608,7 @@ The steps someone runs on Windows, in order:
 3. Run `build_qt_exe.bat`. It prints the tests, then PyInstaller's output, and ends with
    `DONE: dist\SubFlow4\SubFlow4.exe`. If the tests fail it stops before building.
 4. Install NSIS 3, then from the same folder: `makensis /DVERSION=4.0.0 installer_qt.nsi`.
-   That produces `dist\Mihbar4_Setup_v4.0.0.exe`.
+   That produces `dist\Sardoon_Setup_v4.0.0.exe`.
 5. Install that on a clean Windows machine with no Python, and go through: launch, transcribe a
    short clip, translate it, burn it, open the editor, open the Check page.
 

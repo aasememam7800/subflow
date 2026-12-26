@@ -8,6 +8,6 @@ set "VPY=.venv-build\Scripts\python.exe"
 if not exist "build\tools\ffmpeg.exe" ( echo ERROR: build\tools\ffmpeg.exe missing - run build_exe.bat first & exit /b 1 )
 "%VPY%" -m unittest discover -s tests || ( echo ERROR: tests failed, not building. & exit /b 1 )
 "%VPY%" -m PyInstaller --noconfirm --clean subflow_qt.spec || exit /b 1
-if not exist "dist\Mihbar4\Mihbar4.exe" ( echo ERROR: dist\Mihbar4\Mihbar4.exe was not produced & exit /b 1 )
-echo DONE: dist\Mihbar4\Mihbar4.exe  ^(test on a clean Windows machine before anything else^)
+if not exist "dist\Sardoon\Sardoon.exe" ( echo ERROR: dist\Sardoon\Sardoon.exe was not produced & exit /b 1 )
+echo DONE: dist\Sardoon\Sardoon.exe  ^(test on a clean Windows machine before anything else^)
 exit /b 0
