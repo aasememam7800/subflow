@@ -996,8 +996,12 @@ def markup_lines(text):
     بتخلي الوحدة واحدة: الكارت بيتقري مرة، وكل سطر بياخد المقاطع اللي بتخصه،
     والحالة اللي كانت مفتوحة بتوصل معاه.
     """
+    # التطبيع هنا مش في القارئ: الكاتب ما يصحّش يعتمد على إن حد قبله نظّف.
+    # read_subs بتنظّم النهايات، لكن الكاتب ممكن يتنادى على صفوف جاية من مكان
+    # تاني - و CR خام في ASS بيتطبع حرف.
+    value = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
     lines = [[]]
-    for segment, bold, italic, underline in markup_runs(text):
+    for segment, bold, italic, underline in markup_runs(value):
         for index, part in enumerate(str(segment).split("\n")):
             if index:
                 lines.append([])

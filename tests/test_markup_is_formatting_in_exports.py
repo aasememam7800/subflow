@@ -215,6 +215,18 @@ class TheSsaCarriesItAsOverrideTags(unittest.TestCase):
                       "the first line did not close its state before the break")
         self.assertIn("{\\b0\\i0\\u0} plain", line)
 
+    def test_a_raw_carriage_return_never_reaches_the_file(self):
+        """الكاتب ما يعتمدش على إن القارئ نظّف: صف فيه CR خام لازم يتكتب سليم."""
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "cr.ssa")
+            exports.write_ssa(target, [[0.0, 2.0, "first line\r\nsecond line\r"]])
+            with io.open(target, encoding="utf-8-sig", newline="") as handle:
+                text = handle.read()
+        dialogue = [line for line in text.split("\r\n") if line.startswith("Dialogue")][0]
+        self.assertNotIn("\r", dialogue.replace("\r\n", ""))
+        self.assertIn("first line\\Nsecond line", dialogue,
+                      "the two lines were not written as one cue with a break")
+
     def test_a_brace_in_the_text_is_still_escaped(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "brace.srt")
