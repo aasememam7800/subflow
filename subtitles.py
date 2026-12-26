@@ -1007,6 +1007,16 @@ def markup_lines(text):
                 lines.append([])
             if part:
                 lines[-1].append((part, bold, italic, underline))
+    # الحكم على «سطر كله وسوم» بيخص السطر، مش الكارت: بعد القسمة، السطر اللي
+    # مافيهوش كلام واللي اتكتب فيه حاجة بيفضل نصه زي ما هو. من غير كده سطر
+    # `<i></i>` بيطلع سطر فاضي، والسطر الفاضي في WebVTT بيقفل الكارت - يعني
+    # الكارت بيتسلّم من غير جسمه، مش بجسم غلط.
+    raw_lines = value.split("\n")
+    for index, runs in enumerate(lines):
+        if index >= len(raw_lines):
+            continue
+        if not "".join(run[0] for run in runs).strip() and raw_lines[index].strip():
+            lines[index] = [(raw_lines[index], False, False, False)]
     return lines
 
 
