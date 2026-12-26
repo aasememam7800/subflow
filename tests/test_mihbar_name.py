@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""الاسم اللي الشخص بيقراه: Mihbar، مش الاسم القديم.
+"""الاسم اللي الشخص بيقراه: Sardoon، مش الاسم القديم.
 
 الاسم اتغيّر بقرار صاحبه. وهو علامة تجارية بتتكتب لاتيني في كل مكان، حتى جوه
 الجملة العربي، فمفيش نسخة عربية من الاسم في نصوص الواجهة.
@@ -19,9 +19,10 @@ sys.path.insert(0, os.path.dirname(HERE))
 from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
 
 from subflow_qt import UI_NAME, UI_VERSION, frozen, strings  # noqa: E402
+import brand
 
 OLD = "SubFlow"
-NEW = "Mihbar"
+NEW = brand.PRODUCT_NAME
 
 
 class InterfaceStringsTest(unittest.TestCase):

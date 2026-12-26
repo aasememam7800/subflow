@@ -6,13 +6,16 @@
 ; clean Windows machine. Treat the first run as a test, not a release.
 ;
 ; Separate install folder and separate uninstall key on purpose: Mihbar 4 and the stable
-; Mihbar (Tk) can sit side by side. Only one of them runs at a time, because the engine
+; the Tk build can sit side by side. Only one of them runs at a time, because the engine
 ; takes the same single-instance lock.
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "Mihbar 4"
+!ifndef PRODUCTNAME
+  !error "PRODUCTNAME is not defined: build with /DPRODUCTNAME=<brand.PRODUCT_NAME>"
+!endif
+!define APPNAME "${PRODUCTNAME} 4"
 !define EXENAME "Mihbar4.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow4"
 
@@ -86,6 +89,6 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTKEY}"
   RMDir /r "$INSTDIR"
   ; %LOCALAPPDATA%\SubFlow is NOT touched from here: it holds the Tk app's models, settings and
-  ; output too. Uninstalling Mihbar 4 must never offer to delete the other app's data.
+  ; output too. Uninstalling this build must never offer to delete the other app's data.
   ; The Tk uninstaller (uninstall.bat) asks about that folder; this one leaves it alone.
 SectionEnd

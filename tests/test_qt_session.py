@@ -22,6 +22,7 @@ from subflow_qt import theme
 from subflow_qt.window import MainWindow
 from test_qt import FakeEngine
 from qt_teardown import destroy  # noqa: E402
+import brand
 
 
 class SessionStandDownTest(unittest.TestCase):
@@ -74,7 +75,7 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertTrue(window._standing_down)
         self.assertFalse(window.session_timer.isActive())
         self.assertEqual(len(shown), 1, shown)
-        self.assertIn("Another copy of Mihbar took over", shown[0])
+        self.assertIn(brand.say("Another copy of {product} took over"), shown[0])
         self.assertIn("files on the disk were not changed", shown[0])
         self.assertFalse(window.isVisible())
 

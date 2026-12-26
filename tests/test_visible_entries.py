@@ -37,6 +37,7 @@ from subflow_qt.state import Preset  # noqa: E402
 from subflow_qt.strings import tr  # noqa: E402
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video  # noqa: E402
+import brand
 
 
 class FakeNotice(QtCore.QObject):
@@ -248,7 +249,7 @@ class FrozenClaimsTest(WindowTest):
     def test_the_tray_tooltip_does_not_claim_a_folder_watch(self):
         _engine, window = self.make()
         self.assertFalse(frozen.enabled("folder_watch"))
-        self.assertEqual(window.tray.toolTip(), "Mihbar")
+        self.assertEqual(window.tray.toolTip(), brand.PRODUCT_NAME)
 
     def test_the_readme_does_not_advertise_the_frozen_vertical_export(self):
         with open(os.path.join(ROOT, "README.txt"), encoding="utf-8") as handle:

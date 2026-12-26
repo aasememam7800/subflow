@@ -67,7 +67,7 @@ class ReportFileNameTests(unittest.TestCase):
     def test_two_reports_in_the_same_second_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as folder:
             # نفس الاسم بالثانية: التقريرين بيتكتبوا في نفس اللحظة
-            same = os.path.join(folder, "Mihbar-report-20261224-050000.txt")
+            same = os.path.join(folder, "report-20261224-050000.txt")
             with mock.patch.object(report, "default_path", return_value=same):
                 first = report.write()
                 first_bytes = Path(first).read_bytes()

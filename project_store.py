@@ -13,6 +13,7 @@ ProjectStore مستقل تمامًا عن Tk/Qt وعن engine.py: يحفظ حا�
 - اللغة: source x target x content_type، واللهجة اختيار فرعي،
   وRTL خاصية سكريبت لا حالة خاصة للعربي.
 """
+import brand
 import copy
 import errno
 import hashlib
@@ -209,7 +210,7 @@ class ProjectStore:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise ProjectStoreError(
-                "ملف المشروع من إصدار أحدث (%d)؛ حدّث Mihbar" % version)
+                brand.say("ملف المشروع من إصدار أحدث (%d)؛ حدّث {product}") % version)
         if existed and version < SCHEMA_VERSION:
             # نسخة .bak قبل أي ترحيل، دائمًا.
             self._db.commit()

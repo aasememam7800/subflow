@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 import report  # noqa: E402
+import brand
 
 
 def stub():
@@ -41,7 +42,7 @@ def test_log_tail_and_render():
     data = report.collect(stub())
     assert data["log_tail"][-1] == "line two"
     text = report.render(data)
-    assert "Mihbar problem report" in text
+    assert brand.say("{product} problem report") in text
     assert "engine_version" in text
 
 

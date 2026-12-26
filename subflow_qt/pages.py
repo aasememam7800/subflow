@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import brand
 import os
 
 from PySide6 import QtCore, QtWidgets
@@ -1659,4 +1660,4 @@ class SettingsPage(QtWidgets.QWidget):
         self.deepl_label.setText(tr("key_deepl"))
         self.gcloud_label.setText(tr("key_google"))
         self.about_title.setText(tr("about"))
-        self.about_text.setText("Mihbar v%s\n%s" % (self.engine.APP_VERSION, self.engine.output_dir()))
+        self.about_text.setText(brand.say("{product} v%s\n%s") % (self.engine.APP_VERSION, self.engine.output_dir()))

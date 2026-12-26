@@ -58,6 +58,7 @@ import tarfile
 import tempfile
 import time
 import traceback
+import brand
 import unittest
 from pathlib import Path
 
@@ -1125,8 +1126,9 @@ def main(argv):
         problem = "the Python version could not be read"
     if problem:
         try:
-            print("Mihbar %s (%s). No tests were run."
-                  % (problem, sys.executable), file=sys.stderr)
+            print("%s %s (%s). No tests were run."
+                  % (brand.PRODUCT_NAME, problem, sys.executable),
+                  file=sys.stderr)
         except Exception:
             pass
         return 2

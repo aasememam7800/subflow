@@ -5,6 +5,7 @@
 الفيديو والموجة وتفاصيل السطر على الشمال، والتصدير تحت. أي حاجة عايزها المستخدم
 موجودة في نفس الشاشة.
 """
+import brand
 import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -399,7 +400,7 @@ class Workspace(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(header)
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
-        self.brand = label("Mihbar", "Brand")
+        self.brand = label(brand.say("{product}"), "Brand")
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)

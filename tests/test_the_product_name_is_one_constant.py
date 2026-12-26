@@ -28,8 +28,10 @@ SKIP_DIRS = {".git", "__pycache__", "build", "dist", "node_modules"}
 # الهوية اللي مش بتتغيّر: السطور اللي فيها الاسم القديم لأن ده اسم ملف على
 # الجهاز أو مفتاح في الريجستري، مش اسم بيقراه الشخص.
 IDENTITY = re.compile(
-    r"Mihbar\.exe|Mihbar4|Mihbar [0-9]|Mihbar-[0-9]|SubFlow|"
-    r"aasememam7800/subflow|\.subflow")
+    r"Mihbar\.exe|Mihbar4|Mihbar_Setup|dist\\Mihbar|Mihbar\.lnk|"
+    r'exe_name="Mihbar"|SubFlow|aasememam7800/subflow|\.subflow')
+
+SKIP_FILES = {"tests/test_the_product_name_is_one_constant.py"}
 
 
 def files(root):
@@ -44,7 +46,9 @@ def census(root):
     """كل سطر فيه الاسم القديم، ومش من الهوية اللي مش بتتغيّر."""
     found = []
     for path in files(root):
-        relative = os.path.relpath(path, root)
+        relative = os.path.relpath(path, root).replace(os.sep, "/")
+        if relative in SKIP_FILES:
+            continue
         try:
             text = io.open(path, encoding="utf-8").read()
         except UnicodeDecodeError:

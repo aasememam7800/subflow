@@ -1,10 +1,13 @@
-; Mihbar installer for the standalone exe build (dist\Mihbar\*).
+; Installer for the standalone exe build (dist\Mihbar\*).
 ; Build: makensis /DVERSION=3.4.35 installer.nsi   (build_exe.bat does this)
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "Mihbar"
+!ifndef PRODUCTNAME
+  !error "PRODUCTNAME is not defined: build with /DPRODUCTNAME=<brand.PRODUCT_NAME>, so the installer never holds a second copy of the name"
+!endif
+!define APPNAME "${PRODUCTNAME}"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow"
 
 Name "${APPNAME} ${VERSION}"
@@ -33,7 +36,7 @@ Function CheckRunning
   nsExec::ExecToStack 'cmd /c tasklist /fi "imagename eq Mihbar.exe" | find /i "Mihbar.exe"'
   Pop $0
   ${If} $0 == 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Mihbar is running. Close it, then press Retry." IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APPNAME} is running. Close it, then press Retry." IDRETRY retry
     Abort
   ${EndIf}
 FunctionEnd
@@ -61,8 +64,8 @@ Section "Install"
   ; the rest of the old install (Delete "$DESKTOP\SubFlow.lnk" and the Start Menu entry):
   ; leaving either behind gives a folder with two exes, or a shortcut that opens nothing.
   Delete "$INSTDIR\SubFlow.exe"
-  CreateShortcut "$DESKTOP\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
-  CreateShortcut "$SMPROGRAMS\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
+  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
+  CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"

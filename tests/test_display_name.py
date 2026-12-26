@@ -20,10 +20,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import brand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD = "SubFlow"
-NEW = "Mihbar"
+NEW = brand.PRODUCT_NAME
 
 
 def _read(name):
@@ -195,8 +196,8 @@ class VersionResourceTest(unittest.TestCase):
         self.assertNotIn(OLD, " ".join(table.values()))
 
     def test_the_tk_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _generated_version_resource("Mihbar", "Mihbar", "Mihbar")
-        self.assertEqual(table["ProductName"], "Mihbar")
+        info, table = _generated_version_resource(NEW, NEW, NEW)
+        self.assertEqual(table["ProductName"], NEW)
         self.assertEqual(table["OriginalFilename"], "Mihbar.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
 
@@ -214,7 +215,7 @@ class VersionResourceTest(unittest.TestCase):
 
     def test_every_spec_stamps_its_exe(self):
         for spec, exe, product in (("subflow_qt.spec", "Mihbar4", "Mihbar 4"),
-                                   ("subflow.spec", "Mihbar", "Mihbar")):
+                                   ("subflow.spec", NEW, NEW)):
             body = _read(spec)
             self.assertIn('name="%s"' % exe, body, spec)
             # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
@@ -315,10 +316,10 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn('!define EXENAME "Mihbar4.exe"', qt)
         self.assertIn('File /r "dist\\Mihbar4\\*.*"', qt)
         tk = _read("installer.nsi")
-        self.assertIn('!define APPNAME "Mihbar"', tk)
+        self.assertIn("${PRODUCTNAME}", tk)
         self.assertIn('MUI_FINISHPAGE_RUN "$INSTDIR\\Mihbar.exe"', tk)
         self.assertIn('File /r "dist\\Mihbar\\*.*"', tk)
-        self.assertIn('CreateShortcut "$DESKTOP\\Mihbar.lnk"', tk)
+        self.assertIn('CreateShortcut "$DESKTOP\\${APPNAME}.lnk"', tk)
         self.assertIn('OutFile "dist\\Mihbar_Setup_v${VERSION}.exe"', tk)
 
     def test_every_installer_clears_the_old_exe_and_shortcuts_at_install(self):
@@ -424,7 +425,7 @@ class IdentityStaysTest(unittest.TestCase):
         import explorer_menu
         self.assertEqual(explorer_menu.VERB, "SubFlow")
         self.assertEqual(explorer_menu.product_verb("subflow4"), "SubFlow4")
-        self.assertEqual(explorer_menu.LABEL, "Extract with Mihbar")
+        self.assertEqual(explorer_menu.LABEL, brand.say("Extract with {product}"))
 
     def test_the_interface_strings_carry_no_old_name(self):
         import json

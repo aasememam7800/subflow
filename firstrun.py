@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """أول تشغيل: بيفحص المكتبات المطلوبة، وبيحمّل الناقص بس، بشريط تقدم من غير كونسول."""
 
+import brand
 import importlib.util
 import diag
 import os
@@ -125,14 +126,14 @@ def run(parent=None):
 
     todo = missing_packages()
     window = ui.Toplevel(parent)
-    window.title("Mihbar")
+    window.title(brand.say("{product}"))
     window.geometry("520x260")
     try:
         window.resizable(False, False)
     except Exception:
         diag.swallowed()
 
-    title = ui.Label(window, text=t("Getting Mihbar ready"), font=("Segoe UI", 16, "bold"),
+    title = ui.Label(window, text=t(brand.say("Getting {product} ready")), font=("Segoe UI", 16, "bold"),
                      anchor="e")
     title.pack(fill="x", padx=18, pady=(16, 4))
     status = ui.Label(window, text=t("Checking what is already on this PC..."),
@@ -163,7 +164,7 @@ def run(parent=None):
                 events.put(("error", 100, package))
         else:
             events.put(("note", 100, t("Installed: ") + names))
-        events.put(("done", 100, t("Done. Starting Mihbar.")))
+        events.put(("done", 100, t(brand.say("Done. Starting {product}."))))
 
     def pump():
         try:

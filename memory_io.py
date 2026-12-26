@@ -17,6 +17,7 @@
   يعرض العربي صح، وUTF-8 عادي لـTMX زي ما الستاندرد بيطلب.
 - الاستيراد بيدمج مش بيستبدل: الأصل اللي موجود ما يتغيّرش، والجديد بس بيتضاف.
 """
+import brand
 import csv
 import io
 import os
@@ -537,10 +538,10 @@ def _write_tmx(path, pairs, source_lang=TMX_UNDETERMINED,
                target_lang=TMX_UNDETERMINED):
     root = ElementTree.Element("tmx", {"version": TMX_VERSION})
     header = ElementTree.SubElement(root, "header", {
-        "creationtool": "Mihbar", "creationtoolversion": "4",
+        "creationtool": brand.say("{product}"), "creationtoolversion": "4",
         "datatype": "PlainText", "segtype": "sentence",
         "adminlang": "en", "srclang": source_lang or TMX_UNDETERMINED,
-        "o-tmf": "Mihbar",
+        "o-tmf": brand.say("{product}"),
     })
     header.text = "\n"
     body = ElementTree.SubElement(root, "body")

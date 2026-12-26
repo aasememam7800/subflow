@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Mihbar release gate - static checks that run anywhere, no Windows needed.
+"""Sardoon release gate - static checks that run anywhere, no Windows needed.
 
     py -3.11 check_release.py            # static checks only
     py -3.11 check_release.py --selftest # static checks + the behaviour tests
 
 Exit code 0 means everything passed. Any failure prints the rule and the file.
 """
+import brand
 import ast
 import json
 import os
@@ -36,7 +37,7 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
             "engine.py", "diag.py", "events.py", "explorer_menu.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
-            "licenses/Apache-2.0.txt", "Mihbar4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+            "licenses/Apache-2.0.txt", brand.say("{product}4.bat"), "subflow_qt_main.py", "UNIFIED.md"]
 
 
 def read(name):
@@ -777,7 +778,7 @@ def run_rules():
 
 
 def main():
-    print("Mihbar release check - %s" % HERE)
+    print(brand.say("{product} release check - %s") % HERE)
     print("=" * 62)
     try:
         run_rules()

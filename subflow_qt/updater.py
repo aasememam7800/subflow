@@ -1,4 +1,5 @@
 """Opt-in installer download. Never launches an installer or restarts SubFlow."""
+import brand
 import ctypes
 import time
 from pathlib import Path
@@ -132,7 +133,7 @@ class UpdateNotice(QtCore.QObject):
         except Exception:
             saved = False
         if saved is False:
-            self.log("Could not save the last update check; Mihbar may check again on next launch.")
+            self.log(brand.say("Could not save the last update check; {product} may check again on next launch."))
 
     def _stamp_check(self):
         record_check(self.settings, time.time())
@@ -306,7 +307,7 @@ class UpdateNotice(QtCore.QObject):
     def _download(self):
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
-            target_dir = Path(tempfile.mkdtemp(prefix="Mihbar-", dir=self.download_dir))
+            target_dir = Path(tempfile.mkdtemp(prefix=brand.say("{product}-"), dir=self.download_dir))
             self.target = target_dir / self.update.name
             self.staged = target_dir / "installer.verified"
             self.output = QtCore.QSaveFile(str(self.staged))
