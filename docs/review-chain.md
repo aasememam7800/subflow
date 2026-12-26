@@ -575,3 +575,11 @@ test, so the hour yields neither a red line to fix nor a number to re-weight.
 On the same commit, `tests/test_qt_right_click.py` ran its ten tests in 8.128s
 once the modal in its cleanup was removed (#207). A per-test timeout would have
 named the test in minutes; the job timeout named nothing in an hour.
+
+## The refusal, recorded
+
+A required check is a claim until someone tries to merge past it. On 2026-12-26 a
+scratch pull request was opened with no verdict records on it, `verdict/code` and
+`verdict/readiness` went red, and the merge was attempted while they were red. The
+answer GitHub gave is quoted here so the next person has the refusal rather than a
+description of the ruleset.
