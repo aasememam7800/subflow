@@ -925,3 +925,25 @@ class TheDecidingJob(unittest.TestCase):
             self.assertIn("no verdict", message.group(1),
                           "%s does not say that no verdict was issued: %r"
                           % (job, message.group(1)))
+
+
+class APassingContextSaysWhatItCounted(unittest.TestCase):
+    """#536: فحص أخضر من غير سبب بيقدر يخبي بلوك مش مقروء.
+
+    `verdict/code` أخضر على head فيه رفض في 2026-12-26 كان فحص من غير أي كلام:
+    مافيش output title، ومافيش output summary، ومفيش annotation. الفحص المطلوب
+    بيتقرا من الـconclusion، فالملاحظة دي هي المكان الوحيد اللي السبب بيوصل فيه
+    للناس اللي بتقرا الفحص.
+    """
+
+    def test_each_context_states_the_reason_it_passed_on(self):
+        text = read()
+        for job, name in (("verdict-code", "verdict/code"),
+                          ("verdict-readiness", "verdict/readiness")):
+            block = job_block(text, job)
+            self.assertIn("::notice title=%s counted::" % name, block,
+                          "%s passes without saying what it counted" % job)
+            notice = re.search(r'::notice title=%s counted::[^\n]*' % name, block)
+            self.assertIn("REASON", notice.group(0),
+                          "%s does not carry the gate's reason: %r"
+                          % (job, notice.group(0)))
