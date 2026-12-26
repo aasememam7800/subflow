@@ -41,41 +41,71 @@ class TheBuildInstallsThePinnedSet(unittest.TestCase):
                                   "%s installs %s without its hashes: %s"
                                   % (name, which, line))
 
+    def offences(self, text):
+        """السطور اللي بتثبّت من ملف في وظيفة بتبني مثبّت، من غير بصمات.
+
+        الأعلام بتتقري كـtokens مش كنص: `-rrequirements-qt.txt` صيغة pip صحيحة،
+        و`\` في آخر السطر بيكمّل الأمر على السطر اللي بعده. الاتنين كانوا
+        بيعدّوا من غير ما الحارس يشوفهم.
+
+        الحدود المعروفة، ومقصودة هنا: الحارس بيعرف الوظيفة اللي بتبني مثبّت من
+        إنها بتذكر PyInstaller أو ISCC في الملف، فبناء بيمرّ من سكربت .bat أو
+        .ps1 اسمه في خطوة مش هيبان - ده البند الهيكلي المنفصل. والملفين
+        asr-no-speech.yml وwindows-qt-tests.yml بيثبّتوا من غير بصمات وبيشغّلوا
+        البرنامج بس وما بيبنوش حاجة، فبره القاعدة دي عن قصد: المستودع مش
+        «مبصوم بالكامل» بعد التغيير ده.
+        """
+        joined = []
+        buffer = ""
+        for line in text.splitlines():
+            stripped = line.rstrip()
+            if stripped.endswith("\\"):
+                buffer += stripped[:-1] + " "
+                continue
+            joined.append(buffer + stripped)
+            buffer = ""
+        if buffer:
+            joined.append(buffer)
+        found = []
+        for line in joined:
+            tokens = line.split()
+            if "pip" not in tokens or "install" not in tokens:
+                continue
+            files = []
+            for index, token in enumerate(tokens):
+                if token == "-r" and index + 1 < len(tokens):
+                    files.append(tokens[index + 1])
+                elif token.startswith("-r") and token != "-r":
+                    files.append(token[2:])
+            if not files:
+                continue
+            hashed = "--require-hashes" in tokens
+            unpinned = [name for name in files
+                        if name.endswith("requirements-qt.txt")
+                        or name.endswith("requirements-build.txt")]
+            if not hashed or unpinned:
+                found.append(line.strip())
+        return found
+
     def test_every_job_that_builds_an_installer_installs_from_a_hashed_file(self):
         """الوظيفة اللي بتبني exe أو مثبّت ما بتثبّتش من غير بصمات.
 
         ده العيب اللي عاش بعد ما البناء اتصلح: الحارس كان بيدوّر على سطور
         بتسمّي الملفين المبصومين بس، فسطر `pip install -r requirements-qt.txt`
-        في وظيفة بتبني exe كان بيعدّي من غير ما حد يشوفه. القاعدة هنا على
-        الوظيفة مش على السطر: لو الوظيفة بتشغّل PyInstaller أو ISCC، كل سطر
-        تثبيت فيها لازم يمرّر --require-hashes ومن غير الملفين غير المبصومين.
+        في وظيفة بتبني exe كان بيعدّي من غير ما حد يشوفه.
         """
         builds = {}
         for name in sorted(os.listdir(os.path.join(ROOT, ".github", "workflows"))):
             if not name.endswith(".yml"):
                 continue
             text = workflow(name)
-            builds_installer = ("PyInstaller" in text or "ISCC" in text
-                                or "iscc" in text)
-            if builds_installer:
+            if "PyInstaller" in text or "ISCC" in text or "iscc" in text:
                 builds[name] = text
         self.assertTrue(builds, "no workflow was found that builds an installer")
         for name, text in builds.items():
-            for line in text.splitlines():
-                # السطر اللي بيثبّت من ملف هو اللي بيتحاكم. سطر
-                # `pip install --upgrade pip` مش بيثبّت من ملف، والملف المبصوم
-                # اللي بعده بيرجّع pip نفسه لنسخته المبصومة - الحد ده مذكور
-                # هنا بدل ما يتساب مقروء غلط.
-                if "pip install" not in line or " -r " not in line + " ":
-                    continue
-                stripped = line.strip()
-                self.assertIn("--require-hashes", stripped,
-                              "%s installs without hashes in a job that builds an "
-                              "installer: %s" % (name, stripped))
-                for unpinned in ("requirements-qt.txt", "requirements-build.txt"):
-                    self.assertNotIn(unpinned, stripped,
-                                     "%s installs the unpinned set in a job that "
-                                     "builds an installer: %s" % (name, stripped))
+            self.assertEqual(self.offences(text), [],
+                             "%s installs without hashes in a job that builds an "
+                             "installer" % name)
 
     def test_the_build_file_holds_nothing_without_a_hash(self):
         path = os.path.join(ROOT, BUILD)
