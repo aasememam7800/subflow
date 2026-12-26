@@ -202,6 +202,23 @@ self-declared time, and publication order alone cannot tell you which one won.
 That is a property of the design, not a defect in it: the alternative is a
 trusted clock we do not have.
 
+**Two things the output distinguishes, and a reader should too.** A *parse
+failure* is a verdict block the gate could not read; it is listed in the "blocks
+that were not counted" section, and that section is absent when the list is
+empty. A *binding refusal* is a record the gate read and then declined to count,
+because it named another head, another base, or a merge tree that does not land
+as read; those are named in the layer's own reason, not in that section. So a
+missing "blocks that were not counted" section means nothing failed to parse -
+it does not mean nothing was refused, and the layer reason is where a refusal is
+read.
+
+**A superseded record is named, not hidden.** When a layer counts one record and
+an earlier record for the same head could not be counted, the reason says both:
+which record it counted, and which one it passed over and why ("names tested
+merge e1cb366, whose first parent is 8d33438, not the base 7e95a72 it names -
+and a later readable record supersedes it"). A gate that refuses silently and a
+gate that refuses legibly are the same gate until someone reads the output.
+
 ### What a record does not prove, and who may issue one
 
 **A signature is discipline, not verification.** That is Aasem's decision of 24
