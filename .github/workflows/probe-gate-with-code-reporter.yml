@@ -1,4 +1,4 @@
-name: Probe steps base checkout decide
+name: Probe gate with code reporter
 'on':
   push:
     branches:
@@ -84,6 +84,16 @@ jobs:
 
           '
         sparse-checkout-cone-mode: false
+    - name: On main, name the head whose verdict is being carried
+      if: github.event_name == 'push' && steps.base.outputs.skip != 'true'
+      run: 'set -euo pipefail
+
+        echo "this merge of pull request #${{ steps.base.outputs.pr }} carries the
+        verdicts of head ${{ steps.base.outputs.head }}; the two required contexts
+        check that head''s evidence themselves, and a merge without a passing verdict
+        fails there" >> "$GITHUB_STEP_SUMMARY"
+
+        '
     - name: Decide the two verdicts
       if: steps.base.outputs.skip != 'true' && github.event_name != 'push'
       id: decide
@@ -210,3 +220,38 @@ jobs:
         , \"(none)\"),\n         decision.get(\"head_sha\", \"(none)\"),\n       \
         \  decision.get(\"base_sha\") or \"(unread)\",\n         \"pass\" if decision.get(\"\
         passed\") else \"blocked\"))\nPY\n"
+  verdict-code:
+    name: verdict/code
+    needs: verdict
+    if: always() && github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: verdict/code
+      env:
+        RESULT: ${{ needs.verdict.outputs.code }}
+        DECIDED: ${{ needs.verdict.result }}
+        REASON: ${{ needs.verdict.outputs.code_reason }}
+        EVENT: ${{ github.event_name }}
+        HEAD: ${{ needs.verdict.outputs.head || github.event.pull_request.head.sha
+          }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: "set -euo pipefail\n# على main مفيش PR، فالحكم اللي بيتنقل هو اللي اتحكم\
+        \ على الـhead قبل\n# الدمج. لو مش موجود، أو مش ناجح، ده «مفيش دليل» - مش نجاح.\n\
+        if [ \"${EVENT:-}\" = \"push\" ]; then\n  if [ -z \"${HEAD:-}\" ]; then\n\
+        \    echo \"::error::verdict/code: this merge names no pull request head,\
+        \ so there is no verdict to carry and main carries a merge nobody judged\"\
+        \n    exit 1\n  fi\n  found=\"$(gh api \"repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100\"\
+        \ \\\n             --jq '[.check_runs[] | select(.name == \"verdict/code\"\
+        ) | .conclusion] | last // \"none\"')\"\n  if [ \"$found\" != \"success\"\
+        \ ]; then\n    echo \"::error::verdict/code: no evidence on main - the verdict\
+        \ on the merged head $HEAD is $found, not a pass; a merge without a passing\
+        \ verdict is a merge nobody's gate judged\"\n    exit 1\n  fi\n  echo \"verdict/code:\
+        \ pass, carried from the merged head $HEAD\"\n  exit 0\nfi\nif [ \"${RESULT:-}\"\
+        \ = \"pass\" ]; then\n  echo \"verdict/code: pass\"\n  exit 0\nfi\nif [ \"\
+        ${DECIDED:-}\" = \"cancelled\" ]; then\n  echo \"::error::verdict/code issued\
+        \ no verdict: the decision was cancelled, so nothing was judged for this head\
+        \ - re-run the cancelled gate run rather than reading this as a verdict on\
+        \ the code\"\n  exit 1\nfi\necho \"::error::verdict/code did not pass (${RESULT:-no\
+        \ decision from the gate}): ${REASON:-the gate produced no decision}\"\nexit\
+        \ 1\n"
