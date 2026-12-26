@@ -71,7 +71,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+          # نفس القفل المبصوم اللي البناء بيقراه: الوظيفة دي بتشغّل PyInstaller
+          # وISCC، فبايتات الـexe اللي بتتجرّب هنا لازم تكون اللي المشروع
+          # اختبرها، مش اللي PyPI بيقدّمه النهاردة.
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-build.txt
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
 
       # The two specs refuse to build without ffmpeg in build\tools. The pins come from
       # ffmpeg.json rather than a second copy of the hashes here, so there is one place to
