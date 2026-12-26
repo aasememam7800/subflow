@@ -14,8 +14,13 @@ import sys
 
 def latest(check_runs, name):
     """(conclusion, id, completed_at) لآخر محاولة خلصت للاسم ده."""
+    # صف skipped مش حكم: البوابة القديمة بتسيب صفوف محجوزة على الـcommit اللي
+    # على main (تشغيل تعليق، والجوبين بيتخطّوا)، فبقى على الـmerge commit صف
+    # نجاح من الوركفلو الجديد وصف محجوز أحدث منه. «آخر صف» بياخد المحجوز،
+    # والقراءة الصح بتاخد آخر حكم اتقال فعلًا.
     matching = [run for run in (check_runs or ())
-                if run.get("name") == name and run.get("completed_at")]
+                if run.get("name") == name and run.get("completed_at")
+                and run.get("conclusion") not in ("skipped", None)]
     if not matching:
         return "none", None, None
     # completed_at بالترتيب الزمني؛ والـid بيكبر مع الوقت، فبيبقى الفاصل
