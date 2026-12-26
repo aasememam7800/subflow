@@ -20,7 +20,7 @@ from qt_teardown import destroy  # noqa: E402
 
 BODY = b"installer test data" * 1000
 VERSION = "3.4.99"
-NAME = f"Mihbar4_Setup_v{VERSION}.exe"
+NAME = f"Sardoon_Setup_v{VERSION}.exe"
 
 
 class Preferences(QtCore.QObject):
