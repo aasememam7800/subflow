@@ -20,7 +20,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFol
 REM قايمة كليك يمين بتاعتنا، فبتمشي مع البرنامج: خيار ميت على كل ملف أسوأ من مفيش خيار
 REM المفتاح ده بتاع SubFlow (Tk) وبس. SubFlow 4 بيكتب مفتاحه هو (SubFlow4) وبيمسحه
 REM uninstaller بتاعه، فالبرنامجين مش بيشيلوا قايمة بعض.
-if exist "%DEST%\explorer_menu.py" "%PYEXE%" "%DEST%\explorer_menu.py" --unregister-shell >nul 2>nul
+REM وPYEXE مش موجود هنا: setup.bat بيحطه في العملية بتاعته بس. من غير ما ندوّر عليه
+REM هنا، السطر بيتحوّل لـ"" "..." --unregister-shell وبيموت في صمت - والمفتاح بيفضل
+REM في الريجستري وهو بيشاور على برنامج اتشال.
+if exist "%DEST%\explorer_menu.py" (
+    call :find_python
+    if defined PYEXE (
+        "%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --unregister-shell
+        echo Removed the right-click menu entry (exit code %errorlevel%)
+    ) else (
+        echo WARNING: Python was not found, so the right-click menu entry could not be removed.
+        echo If it is still there, remove it by hand: HKEY_CURRENT_USER\Software\Classes\*\shell
+    )
+)
 
 if not exist "%DEST%" (
     echo The program folder was not found. Nothing to remove.
@@ -116,3 +128,28 @@ if exist "%DEST%\output" (
 pause
 REM The script deletes itself last, after everything else is done
 (goto) 2>nul & del "%~f0"
+
+REM ------------------------------------------------------------
+:find_python
+REM نفس اللي في setup.bat: الإزالة بتشتغل لوحدها، فبتدوّر على البايثون بنفسها بدل
+REM ما تعتمد على متغير من عملية تانية.
+set "PYEXE="
+set "PYARGS="
+where py >nul 2>nul
+if not errorlevel 1 (
+    py -3.11 -c "import sys" >nul 2>&1
+    if not errorlevel 1 (
+        set "PYEXE=py"
+        set "PYARGS=-3.11"
+        exit /b 0
+    )
+)
+if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
+    set "PYEXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+    exit /b 0
+)
+if exist "%ProgramFiles%\Python311\python.exe" (
+    set "PYEXE=%ProgramFiles%\Python311\python.exe"
+    exit /b 0
+)
+exit /b 0
