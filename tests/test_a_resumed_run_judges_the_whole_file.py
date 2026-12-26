@@ -50,6 +50,58 @@ class TheWholeFileIsJudged(unittest.TestCase):
         self.assertEqual(tail["last_end"], whole["last_end"],
                          "both judge the same end")
 
+class TheVerdictItselfChanges(unittest.TestCase):
+    """الحكم نفسه بيتغيّر، مش حقل بيتقرا في التقرير.
+
+    الحكم ما بيقراش `first_start`؛ بيقرر من آخر سطر، والذيل، والتغطية، ومسح
+    الصوت على أكبر فراغ. فالتست اللي بيثبّت `first_start` بيثبت حقل، والحكم
+    ممكن يفضل زي ما هو. هنا الفراغ في نص الملف، والصوت بيقول إن فيه كلام
+    مسموع، واللي المفروض يحصل إن الحكم يبقى truncated.
+    """
+
+    def judge(self, rows, total, spoken):
+        original = qc.model_speech_seconds
+        asked = []
+
+        def measure(model, audio, start, end):
+            asked.append((start, end))
+            return spoken
+
+        qc.model_speech_seconds = measure
+        try:
+            result = qc.transcription_completeness(rows, total, audio="track", model=object())
+        finally:
+            qc.model_speech_seconds = original
+        return result, asked
+
+    def test_a_hole_before_the_tail_makes_the_verdict_truncated(self):
+        total = 40.0
+        saved = [(0.0, 4.0, "opening")]
+        tail = [(35.5, 39.5, "closing")]
+        whole, asked = self.judge(video_clean.completeness_rows(saved, tail), total, 30.0)
+        self.assertEqual("truncated", whole["verdict"],
+                         "a file with 31 seconds of speech missing from the middle is not complete")
+        self.assertEqual({"start": 4.0, "end": 35.5},
+                         {"start": whole["speech_gap"]["start"], "end": whole["speech_gap"]["end"]},
+                         "the verdict must name the gap it found")
+        self.assertEqual([(4.0, 35.5)], asked, "the scan must be asked about the hole in the middle")
+
+    def test_the_tail_alone_does_not_see_that_hole(self):
+        """الشكل اللي العيب كان فيه: الذيل لوحده بيطلع سليم."""
+        tail = [(35.5, 39.5, "closing")]
+        alone, asked = self.judge(tail, 40.0, 30.0)
+        self.assertEqual("ok", alone["verdict"])
+        self.assertNotIn("speech_gap", alone)
+        self.assertEqual([], asked,
+                         "the only gap the tail has is shorter than the minimum, so nothing is scanned")
+
+    def test_quiet_in_the_hole_keeps_the_verdict_ok(self):
+        """فراغ صامت مش قطع: الحكم ما بيتغيّرش لمجرد إن فيه فراغ."""
+        whole, _ = self.judge(video_clean.completeness_rows([(0.0, 4.0, "a")], [(35.5, 39.5, "b")]),
+                              40.0, 0.5)
+        self.assertEqual("ok", whole["verdict"])
+
+
 class TheJudgementUsesThatList(unittest.TestCase):
     """الحكم في الكود بيتنده بالقايمة دي، مش بـdecoded_rows لوحدها."""
 
