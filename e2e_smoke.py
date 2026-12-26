@@ -98,14 +98,13 @@ def probe_video_stream(ffprobe, path):
     """
     if not path or not os.path.exists(path):
         return ""
-    try:
-        done = subprocess.run(
-            [ffprobe, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1", path],
-            capture_output=True, text=True, timeout=60)
-    except Exception:
-        return ""
-    return (done.stdout or "").strip().splitlines()[0].strip() if done.stdout.strip() else ""
+    # من `_run` مش من subprocess مباشرة: كل عملية من هنا بتتشغّل بلا كونسول،
+    # والقاعدة إن مفيش مكان تاني بيفتح عملية بنفسه.
+    code, out, _err = _run([ffprobe, "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=codec_name",
+                            "-of", "default=nw=1:nk=1", path], timeout=60)
+    text = (out or "").strip()
+    return text.splitlines()[0].strip() if code == 0 and text else ""
 
 
 def probe_duration(ffprobe, path):
