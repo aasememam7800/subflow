@@ -518,6 +518,59 @@ class OneCommentTwoBlocks(unittest.TestCase):
         self.assertIn("never closes", result["layers"]["code"]["reason"])
 
 
+class AnUnreadableBlockNamingAnotherHead(unittest.TestCase):
+    """#536: بلوك مكسور بيسمّي head تاني ما بيحبسش الـhead اللي بنحكم عليه.
+
+    العكس برضه: أي حاجة غير sha كامل واحد واضح بتفشل زي الأول - مفيش تخمين
+    من بادئة، ومفيش اختيار واحد من اتنين.
+    """
+
+    OTHER = "0123456789abcdef0123456789abcdef01234567"
+
+    def collect(self, comments):
+        api = FakeApi(comments)
+        return verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
+                                    lands=lambda head, tip: (True, ""))
+
+    def broken(self, fields):
+        return ("<!-- subflow-verdict v1\n{\"layer\": \"code\", \"pr\": 173"
+                + fields + "\n--&gt;\n```\n")
+
+    def valid_code(self):
+        return signed("<!-- subflow-verdict v1\n%s\n-->" % json.dumps(code_record()))
+
+    def test_a_block_naming_a_different_full_sha_does_not_fail_the_layer(self):
+        body = self.broken(', \"head_sha\": \"%s\"' % self.OTHER)
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        reported = " ".join(result["problems"])
+        self.assertIn("does not govern this head", reported)
+        self.assertIn(self.OTHER[:7], reported)
+
+    def test_a_block_naming_the_current_head_fails_the_layer(self):
+        body = self.broken(', \"head_sha\": \"%s\"' % HEAD)
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("were not counted", result["layers"]["code"]["reason"])
+
+    def test_a_block_with_no_head_field_fails_the_layer(self):
+        body = self.broken("")
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+
+    def test_a_block_with_an_abbreviated_head_fails_the_layer(self):
+        body = self.broken(', \"head_sha\": \"%s\"' % self.OTHER[:8])
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+
+    def test_a_block_with_two_different_heads_fails_the_layer(self):
+        body = self.broken(', \"head_sha\": \"%s\", \"head_sha\": \"%s\"'
+                           % (self.OTHER, HEAD))
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+
+
 class ARecordHasToSayWhoSaysIt(unittest.TestCase):
     """The door: a comment on the pull request, read by collect(), decided by the gate.
 
