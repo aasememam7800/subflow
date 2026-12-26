@@ -129,10 +129,13 @@ def printed_text(text):
 
 
 UPGRADE_CLEANUP = {
+    # الاختصارات في الـQt بتتشال في [Code] مش في [InstallDelete]: القسم ده
+    # best effort وما بيسجّلش فشل، فاختصار بيفضل ما كانش بيتقال. الأسماء هنا
+    # هي اللي RemoveOldShortcuts بتمسحها، والفحص بيقرا القسمين مع بعض.
     "installer_qt.iss": (True, [
         'Type: files; Name: "{app}\\SubFlow4.exe"',
-        'Type: files; Name: "{autoprograms}\\SubFlow 4.lnk"',
-        'Type: files; Name: "{autodesktop}\\SubFlow 4.lnk"',
+        "'SubFlow 4.lnk'",
+        "'SubFlow.lnk'",
     ]),
     "installer_qt.nsi": (False, [
         'Delete "$INSTDIR\\SubFlow4.exe"',
@@ -154,9 +157,14 @@ def _nsi_section(text, name):
 
 
 def _inno_block(text, name):
-    """The lines of one Inno [Section], up to the next section header."""
-    start = text.index("[%s]" % name)
-    rest = text[start + len(name) + 2:]
+    """The lines of one Inno [Section], up to the next section header.
+
+    The header is matched at the start of a line: a comment that names a section
+    is not that section, and reading from the first mention found a comment.
+    """
+    header = re.search(r"^\[%s\]" % re.escape(name), text, re.M)
+    assert header is not None, "no [%s] section" % name
+    rest = text[header.end():]
     match = re.search(r"^\[", rest, re.M)
     return rest[:match.start()] if match else rest
 
@@ -167,7 +175,10 @@ def upgrade_cleanup_problems(text, inno, needles):
     Reads the install part only, so a deletion that lives in the uninstall part is
     reported as missing rather than counted as present.
     """
-    block = _inno_block(text, "InstallDelete") if inno else _nsi_section(text, "Install")
+    if inno:
+        block = _inno_block(text, "InstallDelete") + _inno_block(text, "Code")
+    else:
+        block = _nsi_section(text, "Install")
     return [needle for needle in needles if needle not in block]
 
 
@@ -384,6 +395,18 @@ class EveryGenerationIsCleanedUp(unittest.TestCase):
                              ("installer_qt.nsi", " 4"),
                              ("installer_qt.iss", " 4")):
             body = _read(name)
+            if name.endswith(".iss"):
+                # نفس الجيلين، بس بمكان واحد: RemoveOldShortcuts بتلف على
+                # المجلدين وتسمّي الاختصارات - فالسؤال هو الاسمين والمجلدين.
+                code = body[body.index("[Code]"):]
+                for generation in self.PRIOR:
+                    self.assertIn("'%s%s.lnk'" % (generation, suffix), code,
+                                  "%s does not remove %s%s.lnk at install"
+                                  % (name, generation, suffix))
+                for folder in ("{autoprograms}", "{autodesktop}"):
+                    self.assertIn("ExpandConstant('%s')" % folder, code,
+                                  "%s does not look in %s" % (name, folder))
+                continue
             install = body.split('Section "Uninstall"')[0]
             for generation in self.PRIOR:
                 folders = ("{autodesktop}", "{autoprograms}") if "{autoprograms}" in body \
@@ -499,14 +522,16 @@ class InstallerNameTest(unittest.TestCase):
                          sorted(upgrade_cleanup_problems(moved, False, needles)),
                          "moving the deletion to Uninstall was not reported")
 
+        # الـQt بيمسح الاختصارات في الكود بتاعه، فالحارس بيشيلهم من هناك:
+        # لو الفحص بيقرا [InstallDelete] بس، الشيل ده مش هيبان.
         inno = _read("installer_qt.iss")
         needles = UPGRADE_CLEANUP["installer_qt.iss"][1]
-        block = _inno_block(inno, "InstallDelete")
-        emptied = inno.replace(block, block.replace(needles[1] + "\n", "")
-                               .replace(needles[2] + "\n", ""))
+        code = _inno_block(inno, "Code")
+        emptied = inno.replace(code, code.replace("Names[0] := 'SubFlow 4.lnk';", "")
+                               .replace("Names[1] := 'SubFlow.lnk';", ""))
         self.assertEqual(sorted(needles[1:]),
                          sorted(upgrade_cleanup_problems(emptied, True, needles)),
-                         "dropping the shortcut entries from InstallDelete was not reported")
+                         "dropping the shortcut names from the installer's code was not reported")
 
     def test_the_build_produces_one_installer_for_this_exact_version(self):
         """اسم واحد، ومحدد بالنسخة اللي البناء قراها - مش أي ملف لقيَه في dist."""
@@ -555,9 +580,24 @@ class IdentityStaysTest(unittest.TestCase):
                          "the updater still accepts a second installer name")
 
     def test_the_data_folder_carries_the_new_name(self):
-        body = _read("video_clean.py")
-        self.assertIn('APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or '
-                      'os.path.expanduser("~"), brand.PRODUCT_NAME)', body)
+        """المجلد من مكانه الواحد في brand، والفحص بيسأل نفس المكان.
+
+        الحرفي كان مكتوب مرتين: في التطبيق وفي جوب الترقية. الجوب كان بينزّل
+        ملفاته في مجلد النسخة القديمة ويتأكد منه، والتطبيق بيقرا المجلد الجديد -
+        فحص بينجح وهو بيتكلم عن مكان التطبيق ما بيفتحهوش.
+        """
+        self.assertIn("APP_DATA = brand.data_dir()", _read("video_clean.py"))
+        brand_body = _read("brand.py")
+        self.assertIn('root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")',
+                      brand_body)
+        self.assertIn("return os.path.join(root, PRODUCT_NAME)", brand_body)
+
+    def test_the_upgrade_job_takes_the_data_folder_from_the_app(self):
+        workflow = _read(".github/workflows/upgrade-over-old-install.yml")
+        self.assertIn('python -c "import brand; print(brand.data_dir())"', workflow,
+                      "the job writes the data folder itself instead of asking the app")
+        self.assertNotIn("Join-Path $env:LOCALAPPDATA 'SubFlow'", workflow,
+                         "the job still seeds the folder the app no longer reads")
 
     def test_the_credentials_and_the_right_click_key_follow_the_name(self):
         # الخدمة اللي المفاتيح بتتخزن تحتها، ومفتاح كليك يمين: الاتنين اسم

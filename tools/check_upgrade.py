@@ -132,9 +132,15 @@ def verify(before_path, installed_dir="", shipped_dir=""):
         if not os.path.exists(path):
             problems.append("the new build's shortcut is missing after the upgrade: %s" % path)
             continue
-        # الوجود مش الضمانة: الاختصار اللي بيشاور على ملف اتمسح موجود برضه.
+        # الوجود مش الضمانة: الاختصار اللي بيشاور على ملف اتمسح موجود برضه. ولو
+        # الهدف ما اتقراش، ما ينفعش نعدّي: الضمانة بتصير ساكتة بالظبط في اللحظة
+        # اللي القراية فيها فشلت، ومفيش حاجة بتقول إنها ما شافتش.
         target = shortcut_target(path)
-        if target and not os.path.exists(target):
+        if not target:
+            problems.append("the new build's shortcut is there and its target could not be "
+                            "read here, so nothing says it points at a file that exists: %s"
+                            % path)
+        elif not os.path.exists(target):
             problems.append("the new build's shortcut points at a file that is not there: "
                             "%s -> %s" % (path, target))
     for path, digest in sorted(snapshot.get("data", {}).items()):
@@ -157,7 +163,12 @@ def verify(before_path, installed_dir="", shipped_dir=""):
                 installed_path = os.path.join(installed_dir, relative.replace("/", os.sep))
                 shipped_path = os.path.join(shipped_dir, relative.replace("/", os.sep))
                 compared["replaced"] = compared.get("replaced", 0) + 1
-                if os.path.exists(installed_path) and _digest(installed_path) != _digest(shipped_path):
+                # الغياب مش أقل من الاختلاف: ملف البناء ده بيشحنه والترقية ما
+                # حطّتوش يعني الترقية ناقصة، مش إن الملف سليم.
+                if not os.path.exists(installed_path):
+                    problems.append("this build ships %s and the upgrade did not install it: %s"
+                                    % (relative, installed_path))
+                elif _digest(installed_path) != _digest(shipped_path):
                     problems.append("a file both builds ship was not replaced by the upgrade: "
                                     "%s (installed %s, shipped %s)"
                                     % (installed_path, _digest(installed_path),

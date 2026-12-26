@@ -265,7 +265,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          # مجلد البيانات من مكانه الواحد: التطبيق بيقول فين بيكتب. حرفي هنا
+          # كان بيفضل يكتب في مجلد النسخة القديمة والفحص يعدّي وهو بيتأكد من
+          # مجلد التطبيق ما بيفتحهوش.
+          $data = (python -c "import brand; print(brand.data_dir())").Trim()
+          if (-not $data) { Write-Error 'the app did not say where its data folder is'; exit 1 }
+          "the app writes its data under $data"
           New-Item -ItemType Directory -Force -Path (Join-Path $data 'output') | Out-Null
           # Stands in for what the old build writes: the assertion is that Setup leaves the
           # data folder alone, not that this is the app's exact schema.
@@ -276,7 +281,8 @@ jobs:
       - name: Record what the old install left
         shell: pwsh
         run: |
-          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          $data = (python -c "import brand; print(brand.data_dir())").Trim()
+          if (-not $data) { Write-Error 'the app did not say where its data folder is'; exit 1 }
           $before = Join-Path $env:RUNNER_TEMP 'before.json'
           Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'
@@ -302,36 +308,11 @@ jobs:
           "new_installer_exit_code=$($p.ExitCode)"
           if ($p.ExitCode -ne 0) { Get-Content new-install.log -Tail 60; exit 1 }
 
-      # Inno's [InstallDelete] is best effort: it does not log a delete it could not
-      # make and it does not abort on one. A miss therefore looks exactly like a
-      # success, and the only thing that ever said otherwise was a later assertion
-      # inferring it from an absence. This step does the deletion itself and then
-      # asserts each path is gone, so a miss is a named failure at the place it
-      # happened.
-      - name: Delete the previous build's shortcuts, and say if one will not go
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $paths = @(
-            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk'),
-            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk')
-          )
-          foreach ($path in $paths) {
-            if (Test-Path -LiteralPath $path) {
-              Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            }
-            $deadline = (Get-Date).AddSeconds(20)
-            while ((Test-Path -LiteralPath $path) -and ((Get-Date) -lt $deadline)) {
-              Start-Sleep -Milliseconds 250
-              Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            }
-            if (Test-Path -LiteralPath $path) {
-              Write-Error "the previous build's shortcut could not be deleted: $path"
-              exit 1
-            }
-            "removed_or_absent=$path"
-          }
-
+      # The previous build's shortcuts are removed by the installer itself, in
+      # [Code], and it says in its log what it removed. This job does not delete
+      # them: a check that removes what it then asserts is gone cannot tell a
+      # Setup that stopped removing it from a working one. The assertion below is
+      # the measurement; the install log says what the product did.
       - name: The upgrade left the shortcuts and the data as expected
         shell: pwsh
         run: |
