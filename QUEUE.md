@@ -22,15 +22,18 @@ line alone.
 3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. #511 **MERGED #511**
 4. The burn uses the font size the panel shows, from one constant. #499 **MERGED #499**
 5. The preview draws the size the burn uses, and the census covers the files that draw it. #506 **MERGED #506**
-6. Exported DOCX, PDF, SSA and VTT carry the person's markup as formatting, never as text. **QUEUED**
-7. Blocked or copied lines never reach the exported subtitle: identical, or less than half, does not ship. **QUEUED**
-8. Uninstall and upgrade are exercised in CI: silent install, launch, uninstall, then the folder, the registry entry and the shortcuts are gone and the data folder is untouched. **QUEUED**
-9. A killed run leaves no `.part` in the output folder and the next output does not take `_2`. **QUEUED**
-10. The quality gate fails on numbers: coverage, timing, word error rate and copy count on a locked split. **QUEUED**
-11. The light theme is readable wherever text is unreadable today. **QUEUED**
-12. The failed-file card, the batch summary card, the clipped two-line entry and the 150% overflow. **QUEUED**
-13. Hygiene: the missing-tools repair can be cancelled on close, the FFmpeg download step is not duplicated, and the installer comment is not stale. **QUEUED**
-14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. The merge now runs its own verdict workflow: run 51876460252 on 993cbd32 went green, and the merge commit carries both layers, each printing "carried from the merged head". Two things were open, and one was worse than it looked: a cancelled decision writes a red that reads like a real one, and a comment on a merged pull request wrote a skipped `verdict/code` and `verdict/readiness` onto main's tip beside the real rows, so one commit carried two producers of one name and a reader that took the newest row took the one that judged nothing. The reader now ignores rows that never completed and rows that are skipped. Still open: the carrier writes the verdict as a commit status rather than a red, and a cancelled decision stops writing anything. #510 **MERGED #510**
+6. Exported DOCX, PDF, SSA and VTT carry the person's markup as formatting, never as text. #519 **MERGED #519**
+7. Blocked or copied lines never reach the exported subtitle: identical, or less than half, does not ship. #518 **MERGED #518**
+8. The markup follow-up: a tag with no close is decided rather than half-written, a line that is only tags is decided rather than shipped empty, and the PDF is asserted through a written file's text layer instead of a helper's return value. The decision taken: an unmatched tag is text in every format - VTT escapes it so its cues stay balanced, SSA writes it `<{}i>` so libass cannot read it as markup, DOCX escapes it, and PDF never had a tag to print; a line of tags only stays the text the person wrote, because an empty cue in every format looks like a file that was tidied. #521 **OPEN PR #521**
+9. The product says Sardoon, سَردون, everywhere a person sees it: the Tk surface, the Qt surface, the installer display names, the tray, the dialogs, and both languages. The identity set does not move: the exe and installer file names, the AppId, the data folder, the uninstall keys, the mutex, the `.subflow` extension, and the repository name. The product name becomes one constant and no module in the surface writes it as a literal, with the census shape the font size work used: the title and the installer display names read the constant, and a test fails when a module writes the name as a string, so a partial rename cannot pass. Aasem's words on why this is next rather than waiting for the trial: the shortcut observation the old order was waiting for does not need the trial, only an older install, and he has one on his machine - installing Sardoon over it gives the same observation without the trial first. **QUEUED**
+10. The burn and the export read the person's markup through one function, and both call it. Today the burn hands the tags to libass and the export interprets them itself, so the two readings can drift apart exactly as the preview and the burn did over the font size. **QUEUED**
+11. Uninstall and upgrade are exercised in CI: silent install, launch, uninstall, then the folder, the registry entry and the shortcuts are gone and the data folder is untouched. **QUEUED**
+12. A killed run leaves no `.part` in the output folder and the next output does not take `_2`. **QUEUED**
+13. The quality gate fails on numbers: coverage, timing, word error rate and copy count on a locked split. **QUEUED**
+14. The light theme is readable wherever text is unreadable today. **QUEUED**
+15. The failed-file card, the batch summary card, the clipped two-line entry and the 150% overflow. **QUEUED**
+16. Hygiene: the missing-tools repair can be cancelled on close, the FFmpeg download step is not duplicated, and the installer comment is not stale. **QUEUED**
+17. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. The merge now runs its own verdict workflow: run 51876460252 on 993cbd32 went green, and the merge commit carries both layers, each printing "carried from the merged head". Two things were open, and one was worse than it looked: a cancelled decision writes a red that reads like a real one, and a comment on a merged pull request wrote a skipped `verdict/code` and `verdict/readiness` onto main's tip beside the real rows, so one commit carried two producers of one name and a reader that took the newest row took the one that judged nothing. The reader now ignores rows that never completed and rows that are skipped. Still open: the carrier writes the verdict as a commit status rather than a red, and a cancelled decision stops writing anything. #510 **MERGED #510**
 
 **Deferred, both cleanup rather than leaks.** Two gate changes are held by the
 rule that the queue runs the repair list and nothing else. Neither is a leak:
@@ -43,20 +46,22 @@ further along, in this order.
 
 ## THEN - the pre-trial features
 
+18. Direction in the export: what the person's text must look like in each of the four formats, for Arabic and for a mixed Arabic-Latin line, and the test that proves it is a written file read back rather than a helper's return value. SSA adds RTL marks and is covered; VTT leaves direction to the player, so a cue needs a direction setting or the player guesses; DOCX never sets the RTL property on the run, which is very likely the same root as the left-aligned Arabic DOCX in the audit; PDF has one font face and no shaping, so Arabic may not be shaped at all. One item, because these are three symptoms of one thing and fixing them one at a time produces three partial fixes. The language work is not finished until this is right: nine languages translate and four are in the interface, and a product that translates Arabic correctly and then exports it left-aligned has not done the language work. **QUEUED**
+19. Translation is offered in nine languages - Arabic, English, French, German, Turkish, Korean, Japanese, Spanish, Chinese - and Spanish and Chinese are added to both the interface and translation. The interface stays at four for now and the other five come after the stable release. The languages come after the repairs and before the trial build, so they are pre-candidate and the candidate is not cut until they land. This line and item 18 close together or not at all: neither is done while the other is open, because a product that translates nine languages and exports Arabic left-aligned has not done the language work. **QUEUED**
+20. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. First in this section, because a stack that exists before a feature means that feature gets undo for free; built last, every screen before it gets revisited. **QUEUED**
+21. Burn style before burning: the font, its style, and where it sits. The preview, the panel and the burn read one style object, so a property added later cannot be read from a second literal. Fonts are the ones actually installed plus the ones shipped with the program, and a font that is not present says so instead of silently falling back to another, because that is the case that produces a file that looks right on one machine and wrong on another. Position is the nine alignments plus margins; dragging on the preview comes after if he wants it, and per-line overrides stay an exception rather than the base model. **QUEUED**
+22. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input, every rule reports what it changed and why per line, and each report goes into the undo stack from the first commit rather than being wired in later. **QUEUED**
+23. Shortcuts; merge and split. **QUEUED**
+24. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
+25. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
+26. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
+27. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
 The trial comes after every item in this section, not after some of them.
 
-15. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. First in this section, because a stack that exists before a feature means that feature gets undo for free; built last, every screen before it gets revisited. **QUEUED**
-16. Burn style before burning: the font, its style, and where it sits. The preview, the panel and the burn read one style object, so a property added later cannot be read from a second literal. Fonts are the ones actually installed plus the ones shipped with the program, and a font that is not present says so instead of silently falling back to another, because that is the case that produces a file that looks right on one machine and wrong on another. Position is the nine alignments plus margins; dragging on the preview comes after if he wants it, and per-line overrides stay an exception rather than the base model. **QUEUED**
-17. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input, every rule reports what it changed and why per line, and each report goes into the undo stack from the first commit rather than being wired in later. **QUEUED**
-18. Shortcuts; merge and split. **QUEUED**
-19. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
-20. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
-21. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
-22. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
 
 ## AFTER THE TRIAL
 
-23. Batch convert. **QUEUED**
-24. OCR. **QUEUED**
-25. Text to speech. **QUEUED**
-26. The wider format list. **QUEUED**
+28. Batch convert. **QUEUED**
+29. OCR. **QUEUED**
+30. Text to speech. **QUEUED**
+31. The wider format list. **QUEUED**
